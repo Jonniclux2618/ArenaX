@@ -14,12 +14,22 @@
  * @example
  * formatDateTime("2025-06-01T14:30:00Z", "medium") // "Jun 1, 2025, 2:30 PM"
  */
+export interface DateTimeFormatOptions {
+  locale?: string;
+  timeZone?: string;
+  includeTimeZone?: boolean;
+}
+
 export function formatDateTime(
   date: string | Date | number,
   precision: "date" | "short" | "medium" | "long" = "medium",
-  locale = "en-US"
+  localeOrOptions: string | DateTimeFormatOptions = "en-US"
 ): string {
   const d = toDate(date);
+  if (Number.isNaN(d.getTime())) return "Invalid date";
+  const opts: DateTimeFormatOptions =
+    typeof localeOrOptions === "string" ? { locale: localeOrOptions } : localeOrOptions;
+  const locale = opts.locale || "en-US";
 
   const configs: Record<string, Intl.DateTimeFormatOptions> = {
     date:   { year: "numeric", month: "short", day: "numeric" },
@@ -28,7 +38,15 @@ export function formatDateTime(
     long:   { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" },
   };
 
-  return new Intl.DateTimeFormat(locale, configs[precision]).format(d);
+  const config = { ...configs[precision] };
+  if (opts.includeTimeZone && !config.timeZoneName) {
+    config.timeZoneName = "short";
+  }
+  if (opts.timeZone) {
+    config.timeZone = opts.timeZone;
+  }
+
+  return new Intl.DateTimeFormat(locale, config).format(d);
 }
 
 /**

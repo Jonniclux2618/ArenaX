@@ -5,8 +5,9 @@ import Image from "next/image";
 import { Tournament, TournamentStatus } from "@/types/tournament";
 import { getTournamentBannerUrl } from "@/lib/tournamentImageSizes";
 import { Card } from "@/components/ui/Card";
-import { Trophy, Users, Calendar, Zap } from "lucide-react";
+import { Trophy, Users, Calendar, Zap, Circle, CheckCircle2, XCircle, PlayCircle, Lock } from "lucide-react";
 import { TournamentShareButton } from "@/components/tournaments/TournamentShareButton";
+import { EventTime } from "@/components/common/EventTime";
 
 interface TournamentHeaderProps {
   tournament: Tournament;
@@ -15,38 +16,14 @@ interface TournamentHeaderProps {
 
 const statusConfig: Record<
   TournamentStatus,
-  { label: string; color: string; bgColor: string }
+  { label: string; color: string; bgColor: string; Icon: React.ComponentType<{ className?: string }>; shapeClass: string }
 > = {
-  draft: {
-    label: "Draft",
-    color: "text-gray-600",
-    bgColor: "bg-muted dark:bg-surface",
-  },
-  registration_open: {
-    label: "Registration Open",
-    color: "text-success",
-    bgColor: "bg-success-muted dark:bg-success-muted",
-  },
-  registration_closed: {
-    label: "Registration Closed",
-    color: "text-orange-600",
-    bgColor: "bg-orange-100 dark:bg-orange-900",
-  },
-  in_progress: {
-    label: "Ongoing",
-    color: "text-primary",
-    bgColor: "bg-blue-100 dark:bg-info-muted",
-  },
-  completed: {
-    label: "Completed",
-    color: "text-purple-600",
-    bgColor: "bg-purple-100 dark:bg-purple-900",
-  },
-  cancelled: {
-    label: "Cancelled",
-    color: "text-destructive",
-    bgColor: "bg-destructive/10 dark:bg-destructive/20",
-  },
+  draft: { label: "Draft", color: "text-gray-700 dark:text-gray-200", bgColor: "bg-muted dark:bg-surface", Icon: Circle, shapeClass: "rounded-md border border-dashed border-current" },
+  registration_open: { label: "Registration Open", color: "text-green-800 dark:text-green-200", bgColor: "bg-success-muted dark:bg-success-muted", Icon: CheckCircle2, shapeClass: "rounded-full border border-current" },
+  registration_closed: { label: "Registration Closed", color: "text-orange-800 dark:text-orange-200", bgColor: "bg-orange-100 dark:bg-orange-900", Icon: Lock, shapeClass: "rounded-md border border-current" },
+  in_progress: { label: "Ongoing", color: "text-blue-800 dark:text-blue-200", bgColor: "bg-blue-100 dark:bg-info-muted", Icon: PlayCircle, shapeClass: "rounded-full border border-current" },
+  completed: { label: "Completed", color: "text-purple-800 dark:text-purple-200", bgColor: "bg-purple-100 dark:bg-purple-900", Icon: Trophy, shapeClass: "rounded-md border border-current" },
+  cancelled: { label: "Cancelled", color: "text-red-800 dark:text-red-200", bgColor: "bg-destructive/10 dark:bg-destructive/20", Icon: XCircle, shapeClass: "rounded-md border border-current" },
 };
 
 export function TournamentHeader({ tournament, bannerSizes }: TournamentHeaderProps) {
@@ -57,18 +34,7 @@ export function TournamentHeader({ tournament, bannerSizes }: TournamentHeaderPr
   );
   const isFull = tournament.currentParticipants >= tournament.maxParticipants;
 
-  const formattedDate = startDate.toLocaleDateString("en-US", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-
-  const formattedTime = startDate.toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
+  const safeStart = !Number.isNaN(startDate.getTime());
 
   return (
     <Card className="border-0 shadow-none p-0 overflow-hidden">
@@ -89,9 +55,12 @@ export function TournamentHeader({ tournament, bannerSizes }: TournamentHeaderPr
           {/* Status Badge */}
           <div className="flex items-center gap-3">
             <span
-              className={`inline-flex items-center rounded-full px-4 py-2 text-sm font-medium ${status.bgColor} ${status.color}`}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium ${status.bgColor} ${status.color} ${status.shapeClass}`}
+              aria-label={`Status: ${status.label}`}
+              data-status={tournament.status}
             >
-              {status.label}
+              <status.Icon className="h-4 w-4" aria-hidden="true" />
+              <span>{status.label}</span>
             </span>
             {/* Share win button — only shown for completed tournaments (#897) */}
             {tournament.status === "completed" && (
@@ -157,9 +126,11 @@ export function TournamentHeader({ tournament, bannerSizes }: TournamentHeaderPr
               Start Date
             </p>
             <p className="text-sm font-semibold text-foreground">
-              {formattedDate}
+              {safeStart ? <EventTime date={tournament.startTime} mode="date" /> : "TBD"}
             </p>
-            <p className="text-xs text-muted-foreground">{formattedTime}</p>
+            <p className="text-xs text-muted-foreground">
+              {safeStart ? <EventTime date={tournament.startTime} mode="time" /> : "—"}
+            </p>
           </div>
         </div>
 

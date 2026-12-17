@@ -46,7 +46,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { SpectatorChatOverlay } from "./SpectatorChatOverlay";
 import { useSpectatorWebSocket } from "@/hooks/useSpectatorWebSocket";
-import { formatDate } from "@/lib/utils";
+import { EventTime } from "@/components/common/EventTime";
 import { cn } from "@/lib/utils";
 import type {
   MatchHubDetails,
@@ -196,7 +196,7 @@ function LiveEventItem({ event }: { event: MatchHubEvent }) {
           {event.type}
         </span>
         <span className="text-[10px] text-white/30">
-          {formatDate(event.createdAt)}
+          <EventTime date={event.createdAt} mode="datetime" />
         </span>
       </div>
       <p className="mt-2 text-sm leading-relaxed text-white/70">{event.message}</p>
@@ -565,7 +565,7 @@ export function SpectatorMode({
                 </div>
                 <div className="flex justify-between">
                   <span>Scheduled</span>
-                  <span className="text-white/80">{formatDate(match.scheduledTime)}</span>
+                  <span className="text-white/80"><EventTime date={match.scheduledTime} mode="datetime" /></span>
                 </div>
               </CardContent>
             </Card>

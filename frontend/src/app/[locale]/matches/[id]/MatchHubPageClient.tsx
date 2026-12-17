@@ -28,7 +28,8 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
-import { cn, formatDate } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { EventTime } from "@/components/common/EventTime";
 import { MatchHubDetails, MatchDetail } from "@/types/match";
 import { PageErrorBoundary } from "@/components/common/PageErrorBoundary";
 
@@ -408,10 +409,10 @@ function MatchHubPageContent() {
               </div>
 
               <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <HubStat label="Scheduled" value={formatDate(match.scheduledTime)} />
+                <HubStat label="Scheduled" value={<EventTime date={match.scheduledTime} mode="datetime" />} />
                 <HubStat label="Arena" value={match.arenaLabel} />
                 <HubStat label="Broadcast" value={match.streamTitle ?? "ArenaX Feed"} />
-                <HubStat label="Dispute Window" value={formatDate(match.canDisputeUntil)} />
+                <HubStat label="Dispute Window" value={<EventTime date={match.canDisputeUntil} mode="datetime" />} />
               </div>
             </div>
 
@@ -589,7 +590,7 @@ function MatchHubPageContent() {
                       <div>
                         <p className="font-medium text-foreground">{report.reporterName}</p>
                         <p className="text-xs text-muted-foreground">
-                          {formatDate(report.submittedAt)}
+                          <EventTime date={report.submittedAt} mode="datetime" />
                         </p>
                       </div>
                       <p className="text-lg font-semibold text-foreground">
@@ -715,7 +716,7 @@ function CompetitorCard({
   );
 }
 
-function HubStat({ label, value }: { label: string; value: string }) {
+function HubStat({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
       <p className="text-[11px] uppercase tracking-[0.25em] text-muted-foreground">{label}</p>

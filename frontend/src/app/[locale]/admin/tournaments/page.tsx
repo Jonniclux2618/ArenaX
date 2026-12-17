@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter }
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Tournament, TournamentStatus } from "@/types/tournament";
-import { formatDate } from "@/lib/utils";
+import { EventTime } from "@/components/common/EventTime";
 
 const STATUS_COLORS: Record<TournamentStatus, string> = {
   draft: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300",
@@ -199,7 +199,7 @@ export default function TournamentManagement() {
                     </div>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Starts: {tournament.startTime ? formatDate(tournament.startTime) : "—"}
+                    Starts: {tournament.startTime ? <EventTime date={tournament.startTime} mode="datetime" /> : "—"}
                   </p>
                 </CardContent>
                 <CardFooter className="pt-0">

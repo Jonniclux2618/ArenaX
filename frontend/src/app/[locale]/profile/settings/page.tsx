@@ -18,10 +18,13 @@ import {
   Mail,
   CheckCircle,
   AlertTriangle,
-  ArrowLeft
+  ArrowLeft,
+  Globe
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { PrivacySettings, PrivacySetting } from '@/types/profile';
+import { useTimezonePreference } from '@/hooks/useTimezonePreference';
+import { listSupportedTimeZones, timeZoneLabel } from '@/lib/timezone';
 
 const DEFAULT_PRIVACY: PrivacySettings = {
   stats: 'everyone',
@@ -150,6 +153,23 @@ const NOTIFICATION_SECTIONS: {
 export default function ProfileSettingsPage() {
   const { user } = useAuth();
   const router = useRouter();
+  const { preference, browserTimeZone, setProfileTimeZone, useBrowserTimeZone } = useTimezonePreference();
+  const [tzMode, setTzMode] = useState<'browser' | 'profile'>('browser');
+  const [profileTz, setProfileTz] = useState('UTC');
+  const timeZones = React.useMemo(() => {
+    const zones = listSupportedTimeZones();
+    return zones.includes(browserTimeZone) ? zones : [browserTimeZone, ...zones];
+  }, [browserTimeZone]);
+
+  React.useEffect(() => {
+    if (preference?.mode === 'profile' && preference.timeZone) {
+      setTzMode('profile');
+      setProfileTz(preference.timeZone);
+    } else {
+      setTzMode('browser');
+      setProfileTz(browserTimeZone || 'UTC');
+    }
+  }, [preference, browserTimeZone]);
 
   const [privacy, setPrivacy] = useState<PrivacySettings>(DEFAULT_PRIVACY);
   const [notifications, setNotifications] = useState(DEFAULT_NOTIFICATIONS);
@@ -216,6 +236,66 @@ export default function ProfileSettingsPage() {
           </p>
         </div>
       </div>
+
+      {/* Timezone Preferences */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Globe className="h-5 w-5" />
+            Time & Timezone
+          </CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Choose how event times are displayed. Event-specific times may show the event's official timezone.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className={cn("flex items-start gap-3 p-3 rounded-lg border cursor-pointer", tzMode === 'browser' ? "border-primary bg-primary/5" : "border-border")}>
+              <input
+                type="radio"
+                name="timezone-mode"
+                value="browser"
+                checked={tzMode === 'browser'}
+                onChange={() => { setTzMode('browser'); useBrowserTimeZone(); }}
+                className="mt-1"
+              />
+              <div>
+                <div className="font-medium">Use browser timezone</div>
+                <div className="text-sm text-muted-foreground">Detected: {timeZoneLabel(browserTimeZone)}</div>
+              </div>
+            </label>
+            <label className={cn("flex items-start gap-3 p-3 rounded-lg border cursor-pointer", tzMode === 'profile' ? "border-primary bg-primary/5" : "border-border")}>
+              <input
+                type="radio"
+                name="timezone-mode"
+                value="profile"
+                checked={tzMode === 'profile'}
+                onChange={() => { setTzMode('profile'); setProfileTimeZone(profileTz); }}
+                className="mt-1"
+              />
+              <div className="w-full">
+                <div className="font-medium">Use profile timezone</div>
+                <div className="text-sm text-muted-foreground">Pick a preferred display timezone.</div>
+              </div>
+            </label>
+          </div>
+          <div className="max-w-md">
+            <label htmlFor="profile-timezone" className="text-sm font-medium">Profile timezone</label>
+            <select
+              id="profile-timezone"
+              className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              value={profileTz}
+              onChange={(e) => { setProfileTz(e.target.value); if (tzMode === 'profile') setProfileTimeZone(e.target.value); }}
+              disabled={tzMode !== 'profile'}
+            >
+              {timeZones.map((tz) => (
+                <option key={tz} value={tz}>{tz}</option>
+              ))}
+            </select>
+            <p className="mt-2 text-xs text-muted-foreground">Times are shown with an explicit timezone label to avoid DST ambiguity.</p>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Privacy Settings */}
       <Card>

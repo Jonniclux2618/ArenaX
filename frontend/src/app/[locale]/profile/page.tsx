@@ -15,6 +15,7 @@ import { useMatches } from "@/hooks/useMatches";
 import { useNotifications } from "@/contexts/NotificationContext";
 import { api } from "@/lib/api";
 import { User, EloPoint } from "@/types/user";
+import { clearFormDraft, detectDraftConflict, loadFormDraft, saveFormDraft } from "@/lib/drafts/formDraft";
 
 // Skeleton for loading state
 function ProfileSkeleton() {
@@ -54,6 +55,11 @@ export default function ProfilePage() {
   const [isSaving, setIsSaving] = useState(false);
   const [hasUnsaved, setHasUnsaved] = useState(false);
   const [isDirty, setIsBioDirty] = useState(false);
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
+  const [draftConflict, setDraftConflict] = useState<string | null>(null);
+
+  const profileDraftKey = "profile.edit";
+  const profileDraftScope = authUser?.id ?? "anon";
 
   // Sync draft when auth user loads
   useEffect(() => {
@@ -68,6 +74,48 @@ export default function ProfilePage() {
       setHasUnsaved(isEditing && draftUsername.trim() !== authUser.username);
     }
   }, [isEditing, draftUsername, authUser]);
+
+  // Detect recoverable local draft when entering edit mode.
+  useEffect(() => {
+    if (!authUser || !isEditing) return;
+    const loaded = loadFormDraft<{ username: string }>({ formKey: profileDraftKey, userScope: profileDraftScope, resourceId: authUser.id });
+    if (loaded.status === "ok" && loaded.draft) {
+      const serverData = { username: authUser.username };
+      const conflict = detectDraftConflict({
+        draft: loaded.draft,
+        serverVersion: (authUser as any).updatedAt ?? authUser.createdAt ?? null,
+        serverData,
+      });
+      if (conflict.reason === "server_newer") {
+        setDraftConflict("Server profile changed since this draft was saved. Choose which version to keep.");
+      } else {
+        setDraftConflict(null);
+      }
+      setDraftNotice(`Unsaved draft found (saved ${new Date(loaded.draft.savedAt).toLocaleString()}).`);
+    } else if (loaded.status === "expired") {
+      setDraftNotice("A previous draft expired and was discarded.");
+    } else if (loaded.status === "invalid") {
+      setDraftNotice("A previous draft could not be read and was discarded.");
+    }
+  }, [authUser, isEditing, profileDraftScope]);
+
+  // Persist local draft (no secrets). Expire automatically.
+  useEffect(() => {
+    if (!authUser || !isEditing) return;
+    const trimmed = draftUsername.trim();
+    if (!trimmed || trimmed === authUser.username) return;
+    const handle = window.setTimeout(() => {
+      saveFormDraft({
+        formKey: profileDraftKey,
+        userScope: profileDraftScope,
+        resourceId: authUser.id,
+        baseVersion: (authUser as any).updatedAt ?? authUser.createdAt ?? "profile:v1",
+        data: { username: trimmed },
+        ttlMs: 24 * 60 * 60 * 1000,
+      });
+    }, 600);
+    return () => window.clearTimeout(handle);
+  }, [authUser, isEditing, draftUsername, profileDraftScope]);
 
   // Warn before navigating away with unsaved changes
   useEffect(() => {
@@ -101,11 +149,36 @@ export default function ProfilePage() {
     setDraftUsername(authUser?.username ?? "");
     setIsEditing(false);
     setHasUnsaved(false);
+    setDraftNotice(null);
+    setDraftConflict(null);
   }, [authUser?.username]);
 
+  const restoreProfileDraft = useCallback(() => {
+    if (!authUser) return;
+    const loaded = loadFormDraft<{ username: string }>({ formKey: profileDraftKey, userScope: profileDraftScope, resourceId: authUser.id });
+    if (loaded.status === "ok" && loaded.draft?.data?.username) {
+      setDraftUsername(String(loaded.draft.data.username));
+      setDraftNotice("Draft restored. Review before saving.");
+    } else {
+      setDraftNotice("No draft available to restore.");
+    }
+  }, [authUser, profileDraftKey, profileDraftScope]);
+
+  const discardProfileDraft = useCallback(() => {
+    if (!authUser) return;
+    clearFormDraft({ formKey: profileDraftKey, userScope: profileDraftScope, resourceId: authUser.id });
+    setDraftNotice("Draft discarded.");
+    setDraftConflict(null);
+    setDraftUsername(authUser.username);
+  }, [authUser, profileDraftKey, profileDraftScope]);
+
   const handleSave = useCallback(async () => {
+    if (!authUser) return;
     const trimmed = draftUsername.trim();
-    if (!trimmed || trimmed === authUser?.username) {
+    if (!trimmed || trimmed === authUser.username) {
+      clearFormDraft({ formKey: profileDraftKey, userScope: profileDraftScope, resourceId: authUser.id });
+      setDraftNotice(null);
+      setDraftConflict(null);
       setIsEditing(false);
       return;
     }
@@ -113,6 +186,9 @@ export default function ProfilePage() {
       setIsSaving(true);
       await api.updateProfile({ username: trimmed });
       await queryClient.invalidateQueries({ queryKey: AUTH_PROFILE_QUERY_KEY });
+      clearFormDraft({ formKey: profileDraftKey, userScope: profileDraftScope, resourceId: authUser.id });
+      setDraftNotice(null);
+      setDraftConflict(null);
       setIsEditing(false);
       setHasUnsaved(false);
       notify({ type: "success", title: "Profile updated", message: "Your username has been saved." });
@@ -125,7 +201,7 @@ export default function ProfilePage() {
     } finally {
       setIsSaving(false);
     }
-  }, [draftUsername, authUser?.username, queryClient, notify]);
+  }, [draftUsername, authUser, queryClient, notify, profileDraftKey, profileDraftScope]);
 
   // handleUpdateUser is called by ProfileBio for bio / social links
   const handleUpdateUser = useCallback(
@@ -227,14 +303,28 @@ export default function ProfilePage() {
           <div className="flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-3">
               {isEditing ? (
-                <input
-                  type="text"
-                  value={draftUsername}
-                  onChange={(e) => setDraftUsername(e.target.value)}
-                  aria-label="Username"
-                  data-testid="profile-username-input"
-                  className="text-4xl font-extrabold tracking-tight text-foreground bg-transparent border-b-2 border-primary/40 focus:border-primary focus:outline-none px-1"
-                />
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    value={draftUsername}
+                    onChange={(e) => setDraftUsername(e.target.value)}
+                    aria-label="Username"
+                    data-testid="profile-username-input"
+                    className="text-4xl font-extrabold tracking-tight text-foreground bg-transparent border-b-2 border-primary/40 focus:border-primary focus:outline-none px-1"
+                  />
+                  {(draftNotice || draftConflict) && (
+                    <div className="max-w-md rounded-md border border-amber-300/60 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-100" role="status">
+                      {draftNotice && <p>{draftNotice}</p>}
+                      {draftConflict && <p className="mt-1 font-medium">{draftConflict}</p>}
+                      <p className="mt-1 opacity-80">Local draft only. It expires in 24h and is never auto-submitted.</p>
+                      <div className="mt-2 flex gap-3">
+                        <button type="button" className="underline" onClick={restoreProfileDraft}>Restore draft</button>
+                        <button type="button" className="underline" onClick={discardProfileDraft}>Discard draft</button>
+                        <button type="button" className="underline" onClick={() => { setDraftUsername(user.username); setDraftConflict(null); }}>Use server version</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <h1 className="text-4xl font-extrabold tracking-tight text-foreground">{user.username}</h1>
               )}

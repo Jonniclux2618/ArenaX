@@ -15,6 +15,50 @@ retries cannot count the same match again; the raw quality event is retained
 for 90 days under the policy below. The per-game response includes the latest
 quality state (`unknown` for aggregates that predate quality checks).
 
+
+## Event-time / late-arrival policy (#432)
+
+Each governed dataset has an explicit time contract in
+`analytics_event_time_policies` (and mirrored on the dataset contract row for
+compatibility): `event_time_field`, `processing_time_field`,
+`allowed_lateness_seconds`, `replay_window_seconds`, and `correction_mode`
+(`reject` or `accept_within_window`).
+
+- `event_at` is the authoritative event time; `received_at` is processing time.
+- Events arriving after `allowed_lateness_seconds` are quarantined as
+  `late_arrival` (or accepted as `late_correction_accepted` only when the
+  dataset policy explicitly allows replay-window corrections).
+- Events with future event time are quarantined as `event_time_in_future`.
+- Evaluation is exposed at
+  `GET /api/analytics/governance/event-time-policies/evaluate?dataset_name=...&event_at=...`
+  (admin-only) for operator diagnostics; policy CRUD is admin-only.
+
+## Data-quality scorecards (#433)
+
+`analytics_quality_scorecard_thresholds` defines owner-assigned thresholds per
+core entity (`users`, `matches`, `tournament_results`, `ledger_projections`):
+completeness, uniqueness, freshness, and referential-integrity minimums.
+`POST /api/analytics/governance/scorecards/compute` computes and persists a
+reproducible scorecard row with sample size, measured values, status, owner,
+and failed checks (no source payloads). Results are operator-visible via
+`GET /api/analytics/governance/scorecards?entity_name=...`.
+
+## Metric lineage (#434)
+
+`analytics_metric_lineage` records, per published metric: owner, definition,
+source datasets/events, transformation steps, freshness budget, quality checks,
+and a lineage version that increments on updates. Admins upsert with
+`PUT /api/analytics/governance/lineage` and review with
+`GET /api/analytics/governance/lineage` / `/lineage/metric?metric_name=...`.
+
+## Versioned feature computation (#435)
+
+Ranking/risk features are defined in `analytics_feature_definitions` as
+versioned, reviewable records (`draft` -> `approved`). Only approved
+definitions can be computed. `POST /api/analytics/governance/features/compute`
+validates inputs against the stored schema, computes a deterministic output from
+the declared spec, stores the input digest + provenance, and returns the same
+result for identical recomputation requests (no silent unreviewed changes).
 ## Dataset contracts and field approvals
 
 An administrator registers or updates a contract with `PUT /datasets`:

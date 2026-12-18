@@ -404,6 +404,17 @@ impl AnalyticsGovernanceService {
         let (window_seconds, min_events, max_events, max_null_rate, max_age_seconds, ranges, severity) =
             threshold.ok_or_else(|| ApiError::bad_request("Quality thresholds are not configured"))?;
 
+        // #432 canonical event-time/late-arrival policy (fallback to threshold age for compat).
+        let policy: Option<(i32, i32, String)> = sqlx::query_as(
+            "SELECT allowed_lateness_seconds, replay_window_seconds, correction_mode FROM analytics_event_time_policies WHERE dataset_name = $1",
+        )
+        .bind(&event.dataset_name)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::database_error)?;
+        let (allowed_lateness_seconds, replay_window_seconds, correction_mode) =
+            policy.unwrap_or((max_age_seconds, max_age_seconds.saturating_mul(24), "reject".to_string()));
+
         let duplicate: bool = sqlx::query_scalar(
             r#"
             SELECT EXISTS (
@@ -424,7 +435,22 @@ impl AnalyticsGovernanceService {
 
         let now = Utc::now();
         let age_seconds = (now - event.event_at).num_seconds();
-        if age_seconds < 0 || age_seconds > i64::from(max_age_seconds) {
+        // #432: processing_time is server-observed (now); event_at is event-time.
+        let lateness_seconds = age_seconds.max(0);
+        if age_seconds < 0 {
+            checks.push("event_time_in_future".to_string());
+        } else if lateness_seconds > i64::from(allowed_lateness_seconds) {
+            if lateness_seconds <= i64::from(replay_window_seconds)
+                && correction_mode == "accept_within_window"
+            {
+                checks.push("late_correction_accepted".to_string());
+            } else {
+                checks.push("late_arrival".to_string());
+            }
+        }
+        if age_seconds > i64::from(max_age_seconds.max(allowed_lateness_seconds))
+            && !checks.iter().any(|c| c == "late_arrival" || c == "late_correction_accepted")
+        {
             checks.push("freshness".to_string());
         }
 
@@ -483,6 +509,8 @@ impl AnalyticsGovernanceService {
             check == "contract_schema"
                 || check == "duplicate_event"
                 || check == "null_rate"
+                || check == "late_arrival"
+                || check == "event_time_in_future"
                 || check.starts_with("range:")
         });
         let status = if quarantine {

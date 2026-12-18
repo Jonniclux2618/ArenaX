@@ -2,8 +2,8 @@ use crate::{
     api_error::ApiError,
     auth::middleware::ClaimsExt,
     service::analytics_governance::{
-        AnalyticsGovernanceService, DatasetContractInput, QualityEventInput,
-        QualityThresholdInput, RetentionExceptionInput,
+        AnalyticsGovernanceService, DatasetContractInput, QualityEventInput, QualityThresholdInput,
+        RetentionExceptionInput,
     },
 };
 use actix_web::{web, HttpRequest, HttpResponse};
@@ -218,6 +218,201 @@ pub async fn list_retention_runs(
     Ok(HttpResponse::Ok().json(service.list_retention_runs().await?))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ScorecardQuery {
+    pub entity_name: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct ScorecardComputeRequest {
+    pub entity_name: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct MetricLineageQuery {
+    pub metric_name: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct FeatureListQuery {
+    pub model_name: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct EventTimeEvaluateQuery {
+    pub dataset_name: String,
+    pub event_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub async fn put_event_time_policy(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::EventTimePolicyInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    svc.upsert_event_time_policy(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+pub async fn list_event_time_policies(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_event_time_policies().await?))
+}
+pub async fn get_event_time_policy(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    path: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.get_event_time_policy(&path.into_inner()).await?))
+}
+pub async fn evaluate_event_time(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<EventTimeEvaluateQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(
+        svc.evaluate_event_time(&query.dataset_name, query.event_at, chrono::Utc::now())
+            .await?,
+    ))
+}
+pub async fn upsert_scorecard_threshold(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::ScorecardThresholdInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    svc.upsert_scorecard_threshold(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+pub async fn list_scorecard_thresholds(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_scorecard_thresholds().await?))
+}
+pub async fn compute_scorecard(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<ScorecardComputeRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(
+        svc.compute_scorecard(&body.entity_name, admin_id(&request)?)
+            .await?,
+    ))
+}
+pub async fn list_scorecards(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<ScorecardQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_scorecards(&query.entity_name).await?))
+}
+pub async fn upsert_metric_lineage(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::MetricLineageInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    svc.upsert_metric_lineage(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+pub async fn list_metric_lineage(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_metric_lineage().await?))
+}
+pub async fn get_metric_lineage(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<MetricLineageQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.get_metric_lineage(&query.metric_name).await?))
+}
+pub async fn create_feature_definition(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::FeatureDefinitionInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Created().json(
+        svc.create_feature_definition(&body, admin_id(&request)?)
+            .await?,
+    ))
+}
+pub async fn approve_feature_definition(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    id: web::Path<Uuid>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    svc.approve_feature_definition(id.into_inner(), admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+pub async fn list_feature_definitions(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<FeatureListQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_feature_definitions(&query.model_name).await?))
+}
+pub async fn compute_feature(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::FeatureComputeInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.compute_feature(&body, admin_id(&request)?).await?))
+}
+
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/analytics/governance")
@@ -238,6 +433,49 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
             .route(
                 "/retention/exceptions/{exception_id}/review",
                 web::post().to(review_retention_exception),
-            ),
+            )
+            // #432 event-time / late-arrival
+            .route(
+                "/event-time-policies",
+                web::get().to(list_event_time_policies),
+            )
+            .route("/event-time-policies", web::put().to(put_event_time_policy))
+            .route(
+                "/event-time-policies/evaluate",
+                web::get().to(evaluate_event_time),
+            )
+            .route(
+                "/event-time-policies/{dataset_name}",
+                web::get().to(get_event_time_policy),
+            )
+            // #433 quality scorecards
+            .route(
+                "/scorecards/thresholds",
+                web::get().to(list_scorecard_thresholds),
+            )
+            .route(
+                "/scorecards/thresholds",
+                web::put().to(upsert_scorecard_threshold),
+            )
+            .route("/scorecards/compute", web::post().to(compute_scorecard))
+            .route("/scorecards", web::get().to(list_scorecards))
+            // #434 metric lineage
+            .route("/lineage", web::get().to(list_metric_lineage))
+            .route("/lineage", web::put().to(upsert_metric_lineage))
+            .route("/lineage/metric", web::get().to(get_metric_lineage))
+            // #435 versioned feature computation
+            .route(
+                "/features/definitions",
+                web::get().to(list_feature_definitions),
+            )
+            .route(
+                "/features/definitions",
+                web::post().to(create_feature_definition),
+            )
+            .route(
+                "/features/definitions/{id}/approve",
+                web::post().to(approve_feature_definition),
+            )
+            .route("/features/compute", web::post().to(compute_feature)),
     );
 }

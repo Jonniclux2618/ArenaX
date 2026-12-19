@@ -126,3 +126,6 @@ Keep changes surgical and inside the scope of the assigned issue. Do not install
 
 <!-- handsoff-issue-373 -->
 - #373: Add safe administrative repair for stuck progression
+
+<!-- handsoff-issue-374 -->
+- #374: Build a progression timeline across games and seasons

@@ -123,3 +123,6 @@ Keep changes surgical and inside the scope of the assigned issue. Do not install
 
 <!-- handsoff-issue-368 -->
 - #368: Add club policy version acceptance records
+
+<!-- handsoff-issue-369 -->
+- #369: Implement versioned player quests with deterministic progress

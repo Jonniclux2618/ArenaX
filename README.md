@@ -120,3 +120,6 @@ Keep changes surgical and inside the scope of the assigned issue. Do not install
 
 <!-- handsoff-issue-169 -->
 - #169: Build retry and dead-letter controls for background jobs
+
+<!-- handsoff-issue-372 -->
+- #372: Make achievement progress explainable to players

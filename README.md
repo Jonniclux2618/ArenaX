@@ -126,3 +126,6 @@ Keep changes surgical and inside the scope of the assigned issue. Do not install
 
 <!-- handsoff-issue-369 -->
 - #369: Implement versioned player quests with deterministic progress
+
+<!-- handsoff-issue-370 -->
+- #370: Add season-pass progression with auditable reward claims

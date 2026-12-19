@@ -123,3 +123,6 @@ Keep changes surgical and inside the scope of the assigned issue. Do not install
 
 <!-- handsoff-issue-372 -->
 - #372: Make achievement progress explainable to players
+
+<!-- handsoff-issue-373 -->
+- #373: Add safe administrative repair for stuck progression

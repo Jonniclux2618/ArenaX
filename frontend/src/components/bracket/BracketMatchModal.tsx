@@ -11,7 +11,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { formatDate } from "@/lib/utils";
+import { EventTime } from "@/components/common/EventTime";
 
 interface BracketMatchModalProps {
   match: BracketMatch;
@@ -21,12 +21,13 @@ interface BracketMatchModalProps {
 }
 
 const statusStyles = {
-  pending: "bg-slate-500/15 text-slate-200 border-slate-400/30",
-  ready: "bg-cyan-500/15 text-cyan-200 border-cyan-400/30",
-  in_progress: "bg-emerald-500/15 text-emerald-200 border-emerald-400/30",
-  completed: "bg-slate-200 text-slate-800 border-slate-300",
-  disputed: "bg-rose-500/15 text-rose-200 border-rose-400/30",
+  pending: "bg-slate-500/15 text-slate-200 border border-dashed border-slate-400/50",
+  ready: "bg-cyan-500/15 text-cyan-200 border border-cyan-400/50",
+  in_progress: "bg-emerald-500/15 text-emerald-200 border border-emerald-400/50",
+  completed: "bg-slate-200 text-slate-900 border border-slate-300",
+  disputed: "bg-rose-500/15 text-rose-100 border border-rose-400/60",
 } as const;
+const statusIcons: Record<string, string> = { pending: "◷", ready: "●", in_progress: "▶", completed: "✓", disputed: "!" };
 
 export function BracketMatchModal({
   match,
@@ -119,9 +120,12 @@ export function BracketMatchModal({
             <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
               <div className="mb-4 flex flex-wrap items-center gap-3">
                 <span
-                  className={`rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.25em] ${statusStyles[match.status]}`}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] ${statusStyles[match.status]}`}
+                  data-status={match.status}
+                  aria-label={`Status: ${match.status.replace("_", " ")}`}
                 >
-                  {match.status.replace("_", " ")}
+                  <span aria-hidden="true">{statusIcons[match.status] ?? "●"}</span>
+                  <span>{match.status.replace("_", " ")}</span>
                 </span>
                 {typeof match.bestOf === "number" && (
                   <span className="rounded-full border border-white/10 px-3 py-1 text-xs text-foreground/80">
@@ -214,7 +218,7 @@ export function BracketMatchModal({
                   Schedule
                 </h3>
                 <div className="mt-4 space-y-3 text-sm text-foreground/80">
-                  <p>{match.scheduledTime ? formatDate(match.scheduledTime) : "TBD"}</p>
+                  <p>{match.scheduledTime ? <EventTime date={match.scheduledTime} mode="datetime" /> : "TBD"}</p>
                   <p>{match.venue ?? "ArenaX Digital Stage"}</p>
                   {match.streamTitle ? <p>{match.streamTitle}</p> : null}
                 </div>
@@ -257,7 +261,7 @@ export function BracketMatchModal({
                         <div>
                           <p className="font-medium text-slate-100">{report.reporterName}</p>
                           <p className="text-xs text-muted-foreground">
-                            {formatDate(report.submittedAt)}
+                            <EventTime date={report.submittedAt} mode="datetime" />
                           </p>
                         </div>
                         <p className="text-lg font-semibold text-white">

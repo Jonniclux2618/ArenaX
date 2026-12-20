@@ -7,6 +7,9 @@
  *   GET /api/v1/reputation/history/:userId — paginated reputation event history
  */
 import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
+import { api } from "@/lib/api";
+import { useCursorHistory } from "@/hooks/useCursorHistory";
 import { API_BASE } from "@/lib/constants";
 
 // ---------------------------------------------------------------------------
@@ -40,6 +43,7 @@ export interface ReputationHistoryResponse {
   total: number;
   page: number;
   per_page: number;
+  nextCursor?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -144,5 +148,42 @@ export function useReputationHistory(userId: string, page = 1, perPage = 20) {
     },
     enabled: !!userId,
     staleTime: 60_000,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Cursor-paginated history (issue #447)
+// ---------------------------------------------------------------------------
+
+/**
+ * Resumable reputation event history (#447).
+ *
+ * Pages through the opaque cursor returned by
+ * `GET /api/reputation/history/{userId}`, so a long feed tolerates inserted or
+ * deleted events without duplicating rows, exposes an explicit retry for a
+ * failed page, and reports `hasMore` strictly from the server's `nextCursor`.
+ * `resetKey` carries the active filters so navigating away and back restores
+ * the same filtered view instead of resetting it.
+ */
+export function useReputationHistoryCursor(
+  userId: string,
+  filters?: { type?: string },
+  perPage = 20
+) {
+  const fetchPage = useCallback(
+    async (cursor: string | undefined) => {
+      const page = await api.getReputationHistoryPage(userId, {
+        cursor,
+        limit: perPage,
+      });
+      return { items: page.data, nextCursor: page.nextCursor };
+    },
+    [userId, perPage]
+  );
+
+  return useCursorHistory<ReputationEvent>({
+    fetchPage,
+    idOf: (event) => event.id,
+    resetKey: `${userId}:${filters?.type ?? "all"}`,
   });
 }

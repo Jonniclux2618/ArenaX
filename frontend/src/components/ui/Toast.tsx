@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { CheckCircle2, XCircle, AlertTriangle, Info, X } from "lucide-react";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -92,6 +93,7 @@ function ToastItemComponent({
   onDismiss: (id: string) => void;
 }) {
   const { icon, border } = VARIANT_CONFIG[item.variant];
+  const prefersReducedMotion = useReducedMotion();
   const timerRef = useRef<ReturnType<typeof setTimeout>>();
 
   useEffect(() => {
@@ -101,11 +103,20 @@ function ToastItemComponent({
 
   return (
     <motion.div
-      layout
-      initial={{ opacity: 0, y: 24, scale: 0.95 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: 12, scale: 0.95 }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
+      {...(prefersReducedMotion
+        ? {
+            initial: { opacity: 0 },
+            animate: { opacity: 1 },
+            exit: { opacity: 0 },
+            transition: { duration: 0 },
+          }
+        : {
+            layout: true,
+            initial: { opacity: 0, y: 24, scale: 0.95 },
+            animate: { opacity: 1, y: 0, scale: 1 },
+            exit: { opacity: 0, y: 12, scale: 0.95 },
+            transition: { duration: 0.22, ease: "easeOut" },
+          })}
       role="alert"
       aria-live="polite"
       className={`flex items-start gap-3 w-full max-w-sm rounded-lg border shadow-lg px-4 py-3 bg-background ${border}`}

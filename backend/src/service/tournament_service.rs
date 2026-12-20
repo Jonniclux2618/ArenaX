@@ -3441,6 +3441,115 @@ impl TournamentService {
             total_prize_distributed,
         })
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Operator bracket seeding (issue #444)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// Persists an operator-arranged bracket seed order before the bracket is
+    /// generated (issue #444).
+    ///
+    /// Contract:
+    /// - the tournament must exist (404 otherwise, with the id echoed);
+    /// - seeding is only mutable while the tournament has not started —
+    ///   draft/registration statuses accept a plan, anything later answers
+    ///   `ApiError::Conflict` so a started bracket is never re-seeded (the
+    ///   invariant documented in `docs/tournament_seeding.md`);
+    /// - the plan must cover the roster exactly (validated by
+    ///   [`crate::services::tournament_seeding::validate_operator_seeding_plan`]),
+    ///   so a stale client cannot drop participants from the bracket;
+    /// - writes are applied participant-by-participant with a runtime (non-
+    ///   compile-time-checked) query and every applied row is reported back,
+    ///   which makes retries idempotent: replaying the same plan rewrites the
+    ///   same `seed_number` values and returns the same summary;
+    /// - the acting operator identity is logged (`actor`, `tournament_id`,
+    ///   `entries`) for audit — never any participant personal data beyond the
+    ///   roster ids the operator themselves submitted.
+    pub async fn save_seeding(
+        &self,
+        tournament_id: Uuid,
+        actor: &str,
+        entries: Vec<crate::services::tournament_seeding::OperatorSeedEntry>,
+    ) -> Result<Vec<(String, u32)>, ApiError> {
+        use crate::services::tournament_seeding::{
+            ordered_operator_seeding, validate_operator_seeding_plan,
+        };
+
+        let status: i32 = sqlx::query_scalar(
+            "SELECT status FROM tournaments WHERE id = $1",
+        )
+        .bind(tournament_id)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(ApiError::database_error)?
+        .ok_or_else(|| ApiError::not_found(format!("Tournament {tournament_id} not found")))?;
+
+        let seeding_open = matches!(
+            status as i64,
+            s if s == TournamentStatus::Draft as i64
+                || s == TournamentStatus::Upcoming as i64
+                || s == TournamentStatus::RegistrationOpen as i64
+                || s == TournamentStatus::RegistrationClosed as i64
+        );
+        if !seeding_open {
+            return Err(ApiError::Conflict(
+                "Bracket seeding is locked once the tournament has started; \
+                 cancel or complete the tournament before changing seeds"
+                    .to_string(),
+            ));
+        }
+
+        let participant_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM tournament_participants WHERE tournament_id = $1",
+        )
+        .bind(tournament_id)
+        .fetch_one(&self.db_pool)
+        .await
+        .map_err(ApiError::database_error)?;
+
+        validate_operator_seeding_plan(&entries, participant_count as usize)
+            .map_err(|e| ApiError::bad_request(e.message))?;
+
+        let ordered = ordered_operator_seeding(&entries);
+
+        for (participant_id, seed) in &ordered {
+            let parsed: Uuid = participant_id
+                .parse()
+                .map_err(|_| {
+                    ApiError::bad_request(format!(
+                        "participant id '{participant_id}' is not a valid user id"
+                    ))
+                })?;
+            let updated = sqlx::query(
+                r#"
+                UPDATE tournament_participants
+                SET seed_number = $1
+                WHERE tournament_id = $2 AND user_id = $3
+                "#,
+            )
+            .bind(*seed as i32)
+            .bind(tournament_id)
+            .bind(parsed)
+            .execute(&self.db_pool)
+            .await
+            .map_err(ApiError::database_error)?;
+
+            if updated.rows_affected() == 0 {
+                return Err(ApiError::not_found(format!(
+                    "Participant {participant_id} is not registered for tournament {tournament_id}"
+                )));
+            }
+        }
+
+        tracing::info!(
+            tournament_id = %tournament_id,
+            actor = %actor,
+            entries = ordered.len(),
+            "Operator bracket seeding saved"
+        );
+
+        Ok(ordered)
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BalanceCards } from "@/components/wallet/BalanceCards";
 import { DepositModal, FiatProvider } from "@/components/wallet/DepositModal";
 import { TransactionHistory } from "@/components/wallet/TransactionHistory";
+import { ServerTransactionHistory } from "@/components/wallet/ServerTransactionHistory";
 import { TransactionToasts } from "@/components/wallet/TransactionToasts";
 import { WalletConnectCard } from "@/components/wallet/WalletConnectCard";
 import { WithdrawModal } from "@/components/wallet/WithdrawModal";
@@ -183,6 +184,9 @@ export function WalletDashboard() {
         onClear={clearHistory}
         onVerifyItem={handleVerifyHistoryItem}
       />
+
+      {/* Authoritative server history with resumable cursor paging (#447). */}
+      <ServerTransactionHistory />
 
       {/* Deposit Modal (Fiat & Stellar rails) */}
       <DepositModal

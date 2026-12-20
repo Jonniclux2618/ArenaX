@@ -22,6 +22,10 @@ import {
   useReducer,
   type ReactNode,
 } from "react";
+import {
+  broadcastMotionPrefChange,
+  systemPrefersReducedMotion,
+} from "@/lib/motion";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -250,10 +254,14 @@ export function UserPreferencesProvider({ children }: { children: ReactNode }) {
     savePrefs(prefs);
   }, [prefs]);
 
-  // Apply reduced-motion preference to document
+  // Apply reduced-motion preference to document. OR-ed with the system media
+  // query through the shared resolver so neither writer clobbers the other (#446).
   useEffect(() => {
     if (typeof document === "undefined") return;
-    document.documentElement.classList.toggle("reduce-motion", prefs.accessibility.reducedMotion);
+    document.documentElement.classList.toggle(
+      "reduce-motion",
+      prefs.accessibility.reducedMotion || systemPrefersReducedMotion(),
+    );
   }, [prefs.accessibility.reducedMotion]);
 
   // Apply high-contrast preference to document
@@ -298,6 +306,8 @@ export function UserPreferencesProvider({ children }: { children: ReactNode }) {
   const setAccessibilityPref = useCallback((key: keyof AccessibilityPrefs, value: boolean) => {
     dispatch({ type: "SET_ACCESSIBILITY_PREF", payload: { key, value } });
     trackPrefEvent("accessibility_pref_change", `${key}=${String(value)}`);
+    // Keep every unified-motion consumer in sync (#446).
+    if (key === "reducedMotion") broadcastMotionPrefChange();
   }, []);
 
   const resetPreferences = useCallback(() => {

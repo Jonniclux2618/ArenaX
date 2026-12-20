@@ -637,6 +637,77 @@ impl WalletService {
         Ok((transactions, total))
     }
 
+    /// Keyset-paged transaction history for a user (issue #447).
+    ///
+    /// `cursor` bounds the result to rows strictly before the caller's last
+    /// seen `(created_at, id)`, which keeps long histories resumable across
+    /// inserts and deletes above the boundary — no duplicated rows, no skipped
+    /// rows. Passing `None` returns the first page. The method fetches
+    /// `limit + 1` rows to decide whether a follow-on cursor exists, and the
+    /// returned cursor (if any) is the boundary of the last delivered row.
+    ///
+    /// Authorization stays at the HTTP boundary: this method receives only the
+    /// claims-derived `user_id`, never a request-supplied one.
+    pub async fn get_transaction_history_cursor(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+        cursor: Option<&crate::models::HistoryCursor>,
+    ) -> Result<(Vec<Transaction>, i64, Option<crate::models::HistoryCursor>), WalletError> {
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM transactions WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_one(&*self.db_pool)
+        .await?;
+
+        let mut sql = std::string::String::from(
+            r#"
+            SELECT id, user_id, transaction_type, amount, currency,
+                   status, reference, description, metadata,
+                   stellar_transaction_id, created_at, updated_at, completed_at
+            FROM transactions
+            WHERE user_id = $1
+            "#,
+        );
+        if cursor.is_some() {
+            sql.push_str(
+                " AND (created_at < $2 OR (created_at = $2 AND id < $3)) \
+                 ORDER BY created_at DESC, id DESC LIMIT $4",
+            );
+        } else {
+            sql.push_str(" ORDER BY created_at DESC, id DESC LIMIT $2");
+        }
+
+        let mut query = sqlx::query_as::<_, Transaction>(&sql).bind(user_id);
+
+        if let Some(cursor) = cursor {
+            let boundary_ts = chrono::DateTime::from_timestamp_micros(cursor.created_at_micros)
+                .ok_or(WalletError::Internal("cursor timestamp out of range".to_string()))?;
+            let boundary_id = Uuid::parse_str(&cursor.id)
+                .map_err(|_| WalletError::Internal("cursor row id is not a valid id".to_string()))?;
+            query = query.bind(boundary_ts).bind(boundary_id).bind(limit + 1);
+        } else {
+            query = query.bind(limit + 1);
+        }
+
+        let rows = query.fetch_all(&*self.db_pool).await?;
+
+        let has_more = rows.len() as i64 > limit;
+        let page: Vec<Transaction> = rows.into_iter().take(limit as usize).collect();
+
+        let next_cursor = if has_more {
+            page.last().map(|last| crate::models::HistoryCursor {
+                created_at_micros: last.created_at.timestamp_micros(),
+                id: last.id.to_string(),
+            })
+        } else {
+            None
+        };
+
+        Ok((page, total, next_cursor))
+    }
+
     /// Get transaction by reference
     pub async fn get_transaction_by_reference(
         &self,

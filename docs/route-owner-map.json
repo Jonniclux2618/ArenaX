@@ -580,6 +580,26 @@
       "owner": "rust-backend",
       "type": "canonical"
     },
+    "PUT /api/tournaments/{id}/seeding": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "GET /api/notifications": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/notifications": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "GET /api/notifications/preferences": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "PUT /api/notifications/preferences": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
     "GET /api/tournaments/{id}/statistics": {
       "owner": "rust-backend",
       "type": "canonical"
@@ -817,6 +837,34 @@
       "type": "canonical"
     },
     "POST /api/v1/auth/logout": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "DELETE /api/v1/auth/oauth/identities/:provider": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/auth/oauth/identities": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/auth/oauth/link": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/auth/oauth/link/challenge": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/auth/oauth/recovery/complete": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/auth/oauth/recovery/initiate": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/auth/oauth/revoke": {
       "owner": "typescript-server",
       "type": "canonical"
     },

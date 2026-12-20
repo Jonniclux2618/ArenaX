@@ -17,7 +17,7 @@ pub struct SeedError {
 }
 
 impl SeedError {
-    fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
         }
@@ -294,5 +294,168 @@ mod tests {
         let mut snap = snapshot();
         snap.algorithm_version = "seeding-v0".into();
         assert!(seed_from_snapshot(&snap).is_err());
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Operator seeding plans (issue #444)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// One entry of an operator-submitted bracket seeding plan. The participant is
+/// identified by user id, matching how the roster and bracket surfaces address
+/// players.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorSeedEntry {
+    pub participant_id: String,
+    /// Requested seed position (1-based).
+    pub seed: u32,
+}
+
+/// Validates an operator seeding plan against the current roster before any
+/// row is written (issue #444).
+///
+/// The plan must describe the roster exactly once — full coverage, no
+/// duplicates, no out-of-range seeds — so a partially-synced client cannot
+/// silently drop participants from the bracket. Every failure carries the
+/// offending participant or seed so the operator UI can point at the row that
+/// is wrong instead of guessing.
+pub fn validate_operator_seeding_plan(
+    entries: &[OperatorSeedEntry],
+    eligible_count: usize,
+) -> Result<(), SeedError> {
+    if entries.is_empty() {
+        return Err(SeedError::new(
+            "seeding plan is empty; submit one entry per participant",
+        ));
+    }
+    if entries.len() != eligible_count {
+        return Err(SeedError::new(format!(
+            "seeding plan covers {} entries but the roster has {} participants; exactly one entry per participant is required",
+            entries.len(),
+            eligible_count
+        )));
+    }
+
+    let mut seen_participants = std::collections::BTreeSet::new();
+    let mut seen_seeds = std::collections::BTreeSet::new();
+    for entry in entries {
+        if entry.seed == 0 {
+            return Err(SeedError::new(format!(
+                "seed for participant {} must be >= 1",
+                entry.participant_id
+            )));
+        }
+        if entry.seed as usize > eligible_count {
+            return Err(SeedError::new(format!(
+                "seed {} for participant {} exceeds the roster size of {}",
+                entry.seed, entry.participant_id, eligible_count
+            )));
+        }
+        if !seen_participants.insert(entry.participant_id.clone()) {
+            return Err(SeedError::new(format!(
+                "duplicate seeding entry for participant {}",
+                entry.participant_id
+            )));
+        }
+        if !seen_seeds.insert(entry.seed) {
+            return Err(SeedError::new(format!(
+                "seed {} is assigned to more than one participant",
+                entry.seed
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Orders a validated plan into `(participant_id, seed)` pairs sorted by seed,
+/// which is the shape the persistence step applies.
+pub fn ordered_operator_seeding(
+    entries: &[OperatorSeedEntry],
+) -> Vec<(String, u32)> {
+    let mut ordered: Vec<(String, u32)> = entries
+        .iter()
+        .map(|e| (e.participant_id.clone(), e.seed))
+        .collect();
+    ordered.sort_by_key(|(_, seed)| *seed);
+    ordered
+}
+
+#[cfg(test)]
+mod operator_plan_tests {
+    use super::*;
+
+    fn plan(ids: &[&str]) -> Vec<OperatorSeedEntry> {
+        ids.iter()
+            .enumerate()
+            .map(|(i, id)| OperatorSeedEntry {
+                participant_id: (*id).to_string(),
+                seed: (i + 1) as u32,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn accepts_full_coverage_plan() {
+        let entries = plan(&["a", "b", "c"]);
+        assert!(validate_operator_seeding_plan(&entries, 3).is_ok());
+        assert_eq!(
+            ordered_operator_seeding(&entries),
+            vec![
+                ("a".to_string(), 1),
+                ("b".to_string(), 2),
+                ("c".to_string(), 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_partial_coverage_with_counts() {
+        let entries = plan(&["a", "b"]);
+        let error = validate_operator_seeding_plan(&entries, 3).unwrap_err();
+        assert!(error.message.contains("covers 2 entries but the roster has 3"));
+    }
+
+    #[test]
+    fn rejects_empty_plan() {
+        let error = validate_operator_seeding_plan(&[], 3).unwrap_err();
+        assert!(error.message.contains("seeding plan is empty"));
+    }
+
+    #[test]
+    fn rejects_zero_and_out_of_range_seeds() {
+        let mut entries = plan(&["a", "b"]);
+        entries[1].seed = 0;
+        assert!(validate_operator_seeding_plan(&entries, 2)
+            .unwrap_err()
+            .message
+            .contains("must be >= 1"));
+
+        let mut out_of_range = plan(&["a", "b"]);
+        out_of_range[1].seed = 3;
+        assert!(validate_operator_seeding_plan(&out_of_range, 2)
+            .unwrap_err()
+            .message
+            .contains("exceeds the roster size"));
+    }
+
+    #[test]
+    fn rejects_duplicate_participants_and_duplicate_seeds() {
+        let duplicated_participant = vec![
+            OperatorSeedEntry { participant_id: "a".into(), seed: 1 },
+            OperatorSeedEntry { participant_id: "a".into(), seed: 2 },
+        ];
+        assert!(validate_operator_seeding_plan(&duplicated_participant, 2)
+            .unwrap_err()
+            .message
+            .contains("duplicate seeding entry"));
+
+        let duplicated_seed = vec![
+            OperatorSeedEntry { participant_id: "a".into(), seed: 1 },
+            OperatorSeedEntry { participant_id: "b".into(), seed: 1 },
+        ];
+        assert!(validate_operator_seeding_plan(&duplicated_seed, 2)
+            .unwrap_err()
+            .message
+            .contains("assigned to more than one participant"));
     }
 }

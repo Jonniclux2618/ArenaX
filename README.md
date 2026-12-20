@@ -120,3 +120,17 @@ Keep changes surgical and inside the scope of the assigned issue. Do not install
 
 <!-- handsoff-issue-169 -->
 - #169: Build retry and dead-letter controls for background jobs
+
+## Handsoff notes
+
+<!-- handsoff-issue-444 -->
+- #444: Keyboard-operable bracket seeding administration — drag-free editor flow plus `PUT /api/tournaments/{id}/seeding` (see `docs/tournament_seeding.md`)
+
+<!-- handsoff-issue-445 -->
+- #445: Unified notification preference center by channel — `GET/PUT /api/notifications/preferences` honoured by in-app, push and email producers (see `docs/notifications-preferences.md`)
+
+<!-- handsoff-issue-446 -->
+- #446: User-controlled reduced motion across game surfaces — unified persisted+system motion resolver and motion token policy (see `frontend/ACCESSIBILITY.md`)
+
+<!-- handsoff-issue-447 -->
+- #447: Resumable large-history views with stable cursor pagination — wallet, reputation and notification feeds (see `docs/history-pagination.md`)

@@ -168,6 +168,52 @@ class ApiClient {
   }
 
   /**
+   * Envelope-aware request for cursor-paginated history endpoints (#447).
+   *
+   * Unlike `request`, which unwraps `{ data }`, this returns the whole
+   * pagination envelope so callers can read `nextCursor`. Error handling and
+   * the silent 401 refresh/retry behave exactly like `request`.
+   */
+  private async requestEnvelope<T>(
+    endpoint: string,
+    options: RequestInit = {},
+    _isRetry = false,
+  ): Promise<T> {
+    const url = `${this.baseURL}${endpoint}`;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(options.headers as Record<string, string>),
+    };
+
+    const response = await pinnedFetch(url, {
+      ...options,
+      headers,
+      credentials: "include",
+    });
+
+    if (response.status === 401 && !_isRetry) {
+      try {
+        await this.refreshAccessToken();
+      } catch {
+        this.onAuthFailure?.();
+        throw new Error("SESSION_EXPIRED");
+      }
+      return this.requestEnvelope<T>(endpoint, options, true);
+    }
+
+    if (!response.ok) {
+      const errorData: ApiError = await response.json().catch(() => ({
+        error: "Request failed",
+        message: `HTTP ${response.status}`,
+        code: "REQUEST_FAILED",
+      }));
+      throw new Error(errorData.message);
+    }
+
+    return (await response.json()) as T;
+  }
+
+  /**
    * Auth endpoints return `{ user, expires_in }` directly (no `.data` wrapper).
    * Tokens are delivered as httpOnly cookies — this method never sees them.
    */
@@ -585,6 +631,69 @@ class ApiClient {
     return this.request(`/notifications/${id}`, { method: "DELETE" });
   }
 
+  // ── Notification preferences (issue #445) ────────────────────────────────────
+
+  /** The caller's channel toggles plus email category opt-outs. */
+  async getNotificationPreferences(): Promise<NotificationPreferencesPayload> {
+    return this.request<NotificationPreferencesPayload>(
+      "/notifications/preferences",
+    );
+  }
+
+  /** Flip exactly one delivery channel; returns the full preference payload. */
+  async updateNotificationChannelPreference(
+    channel: NotificationChannelName,
+    enabled: boolean,
+  ): Promise<NotificationPreferencesPayload> {
+    return this.request<NotificationPreferencesPayload>(
+      "/notifications/preferences",
+      { method: "PUT", body: JSON.stringify({ channel, enabled }) },
+    );
+  }
+
+  /** Flip exactly one email category opt-out; returns the full payload. */
+  async updateNotificationCategoryPreference(
+    category: string,
+    subscribed: boolean,
+  ): Promise<NotificationPreferencesPayload> {
+    return this.request<NotificationPreferencesPayload>(
+      "/notifications/preferences",
+      { method: "PUT", body: JSON.stringify({ category, subscribed }) },
+    );
+  }
+
+  // ── Cursor-paginated history pages (issue #447) ─────────────────────────────
+
+  /** Wallet transaction page. Cursor mode surfaces `nextCursor`. */
+  async getWalletTransactionsPage(params?: {
+    cursor?: string;
+    limit?: number;
+  }): Promise<CursorPage<WalletTransactionRecord>> {
+    return this.requestEnvelope<CursorPage<WalletTransactionRecord>>(
+      withHistoryParams("/wallet/transactions", params),
+    );
+  }
+
+  /** Notification feed page. Cursor mode surfaces `nextCursor`. */
+  async getNotificationsPage(params?: {
+    cursor?: string;
+    limit?: number;
+  }): Promise<CursorPage<NotificationRecord>> {
+    return this.requestEnvelope<CursorPage<NotificationRecord>>(
+      withHistoryParams("/notifications", params),
+    );
+  }
+
+  /** Reputation event history page. Cursor mode surfaces `nextCursor`. */
+  async getReputationHistoryPage(
+    userId: string,
+    params?: { cursor?: string; limit?: number },
+  ): Promise<CursorPage<ReputationHistoryRecord>> {
+    return this.requestEnvelope<CursorPage<ReputationHistoryRecord>>(
+      withHistoryParams(`/reputation/history/${userId}`, params),
+    );
+  }
+
   // ── Governance ───────────────────────────────────────────────────────────────
 
   async getProposals(): Promise<Proposal[]> {
@@ -995,3 +1104,87 @@ class ApiClient {
 }
 
 export const api = new ApiClient();
+
+// ─── Cursor pagination + notification preference contracts ─────────────────────
+
+/** Builds a history-endpoint query string with optional cursor and limit. */
+function withHistoryParams(
+  endpoint: string,
+  params?: { cursor?: string; limit?: number },
+): string {
+  const query = new URLSearchParams();
+  if (params?.cursor) query.set("cursor", params.cursor);
+  if (params?.limit !== undefined) query.set("limit", String(params.limit));
+  const qs = query.toString();
+  return qs ? `${endpoint}?${qs}` : endpoint;
+}
+
+/** Channel names accepted by the notification preference center (#445). */
+export type NotificationChannelName = "in_app" | "push" | "email";
+
+export interface NotificationChannelPreference {
+  channel: NotificationChannelName;
+  enabled: boolean;
+}
+
+export interface NotificationCategoryPreference {
+  category: string;
+  subscribed: boolean;
+  optional: boolean;
+}
+
+export interface NotificationPreferencesPayload {
+  channels: NotificationChannelPreference[];
+  categories: NotificationCategoryPreference[];
+  mandatoryCategories: string[];
+  mandatoryNotice: string;
+}
+
+/** Envelope returned by cursor-capable history endpoints (#447). */
+export interface CursorPage<T> {
+  data: T[];
+  total?: number;
+  page?: number;
+  limit?: number;
+  /** Present only in cursor mode when more rows may exist. */
+  nextCursor?: string | null;
+}
+
+/** Wallet transaction record as serialized by `GET /api/wallet/transactions`. */
+export interface WalletTransactionRecord {
+  id: string;
+  transaction_type: string;
+  /** Exact decimal string paired with `currency`. */
+  amount: string;
+  currency: string;
+  status: string;
+  reference: string;
+  description?: string | null;
+  stellar_transaction_id?: string | null;
+  created_at: string;
+  completed_at?: string | null;
+}
+
+/** Notification record as serialized by the notifications feed. */
+export interface NotificationRecord {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  link?: string | null;
+  linkLabel?: string | null;
+  read: boolean;
+  createdAt: string;
+}
+
+/** Reputation event record as serialized by the reputation history feed. */
+export interface ReputationHistoryRecord {
+  id: string;
+  user_id: string;
+  event_type: string;
+  skill_delta: number;
+  fair_play_delta: number;
+  match_id?: string | null;
+  transaction_hash?: string | null;
+  created_at: string;
+}

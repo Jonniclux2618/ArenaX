@@ -74,7 +74,7 @@ Use `applyAccentColor(color)` from `lib/theme.ts` to set this at runtime.
 
 ### Reduced motion
 
-`html.reduce-motion` sets all animation and transition durations to `0.01ms`. Applied by `applyAnimationsEnabled(false)` and by `AccessibilityProvider` when `prefers-reduced-motion: reduce` is detected.
+`html.reduce-motion` sets all animation and transition durations to `0.01ms`. Applied by `applyAnimationsEnabled(false)` and by `AccessibilityProvider` when `prefers-reduced-motion: reduce` is detected. Since issue #446 the persisted accessibility preference (`arenax_user_preferences` → `accessibility.reducedMotion`) resolves through the same class, and `useReducedMotion()` (frontend/src/hooks/useReducedMotion.ts) ORs the system query with that saved preference so JS-driven motion honours both sources.
 
 ---
 

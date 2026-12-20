@@ -1,21 +1,25 @@
 "use client";
 
 /**
- * BracketSeedingEditor (#1092)
+ * BracketSeedingEditor (#1092, #444)
  *
- * Drag-and-drop bracket seeding for tournament admins. Built on the
- * `DragAndDropProvider` already mounted in the providers tree (react-dnd +
- * MultiBackend, so both mouse and touch work — see that provider's own
- * comment for why a single backend isn't enough).
- *
- * Every slot is also keyboard-operable: Tab to focus a slot, Enter/Space to
- * "pick up" or "drop" it, then Arrow Up/Down to move it while picked up.
+ * Bracket participant administration that never requires a drag: every slot is
+ * keyboard-operable (Tab to focus, Enter/Space to pick up or drop, arrow keys
+ * to move the picked-up participant) and each state change is announced to
+ * assistive technology through live regions. Saving goes through an explicit
+ * confirmation dialog, and the same organizer/admin authorization is enforced
+ * server-side by `PUT /api/tournaments/{id}/seeding`.
  */
 
 import { useCallback, useMemo, useState } from "react";
 import { useDrag, useDrop } from "react-dnd";
 import { AlertCircle, GripVertical, Save } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import {
+  AlertAnnouncer,
+  StatusAnnouncer,
+} from "@/components/common/AriaLiveRegion";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import type { BracketPlayer } from "@/types/bracket";
@@ -53,23 +57,49 @@ export function BracketSeedingEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // Confirmation + announcement state (#444).
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
 
   const isDirty = order.some((p, i) => p.id !== originalOrder[i]);
 
-  const movePlayer = useCallback((fromSeed: number, toSeed: number) => {
-    if (fromSeed === toSeed) return;
-    setOrder((prev) => {
+  const announce = useCallback((message: string) => {
+    setStatusMessage("");
+    setStatusMessage(message);
+  }, []);
+
+  const announceError = useCallback((message: string) => {
+    setErrorMessage("");
+    setErrorMessage(message);
+  }, []);
+
+  const movePlayer = useCallback(
+    (fromSeed: number, toSeed: number) => {
+      if (fromSeed === toSeed) return;
       const fromIndex = fromSeed - 1;
       const toIndex = toSeed - 1;
-      if (fromIndex < 0 || fromIndex >= prev.length || toIndex < 0 || toIndex >= prev.length) {
-        return prev;
+      if (
+        fromIndex < 0 ||
+        fromIndex >= order.length ||
+        toIndex < 0 ||
+        toIndex >= order.length
+      ) {
+        return;
       }
-      const next = [...prev];
+      const next = [...order];
       const [moved] = next.splice(fromIndex, 1);
       next.splice(toIndex, 0, moved);
-      return next;
-    });
-    setSaved(false);
+      setOrder(next);
+      announce(`Moved ${moved.username} to seed ${toSeed}.`);
+      setSaved(false);
+    },
+    [order, announce],
+  );
+
+  const handleSaveRequested = useCallback(() => {
+    setError(null);
+    setConfirmOpen(true);
   }, []);
 
   const handleSave = useCallback(async () => {
@@ -81,13 +111,19 @@ export function BracketSeedingEditor({
         order.map((p, i) => ({ playerId: p.id, seed: i + 1 })),
       );
       setSaved(true);
+      setConfirmOpen(false);
+      announce(`Seeding saved. ${order.length} participants arranged.`);
       onSaved?.(order);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save seeding.");
+      const message =
+        err instanceof Error ? err.message : "Failed to save seeding.";
+      setError(message);
+      announceError(`Failed to save seeding: ${message} Choose Save Seeding to retry.`);
+      setConfirmOpen(false);
     } finally {
       setSaving(false);
     }
-  }, [tournamentId, order, onSaved]);
+  }, [tournamentId, order, onSaved, announce, announceError]);
 
   if (locked) {
     return (
@@ -112,9 +148,17 @@ export function BracketSeedingEditor({
               changed={changed}
               isPickedUp={pickedUpSeed === seed}
               onDrop={(fromSeed) => movePlayer(fromSeed, seed)}
-              onKeyboardPickupToggle={() =>
-                setPickedUpSeed((current) => (current === seed ? null : seed))
-              }
+              onKeyboardPickupToggle={() => {
+                const pickingUp = pickedUpSeed !== seed;
+                setPickedUpSeed((current) => (current === seed ? null : seed));
+                if (pickingUp) {
+                  announce(
+                    `Picked up seed ${seed}: ${player.username}. Use the arrow keys to move, then Enter to drop.`,
+                  );
+                } else {
+                  announce(`Dropped ${player.username} at seed ${seed}.`);
+                }
+              }}
               onKeyboardMove={(direction) => {
                 if (pickedUpSeed === null) return;
                 const target = pickedUpSeed + direction;
@@ -127,13 +171,34 @@ export function BracketSeedingEditor({
         })}
       </ul>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && (
+        <p className="text-sm text-destructive" role="alert" aria-live="assertive">
+          {error}
+        </p>
+      )}
       {saved && !isDirty && <p className="text-sm text-success">Seeding saved.</p>}
 
-      <Button onClick={handleSave} disabled={!isDirty || saving} className="gap-2">
+      <Button onClick={handleSaveRequested} disabled={!isDirty || saving} className="gap-2">
         <Save className="h-4 w-4" aria-hidden="true" />
         {saving ? "Saving…" : "Save Seeding"}
       </Button>
+
+      {/* Drag-free confirmation (#444): the same authorization and validation
+          run server-side; this dialog is the deliberate human check. */}
+      <ConfirmDialog
+        isOpen={confirmOpen}
+        onConfirm={handleSave}
+        onCancel={() => setConfirmOpen(false)}
+        title="Save bracket seeding?"
+        description={`Apply the new seed order for ${order.length} participants. This replaces the current arrangement.`}
+        confirmLabel="Confirm seeding"
+        cancelLabel="Cancel"
+        variant="warning"
+        isPending={saving}
+      />
+
+      <StatusAnnouncer message={statusMessage} />
+      <AlertAnnouncer message={errorMessage} />
     </div>
   );
 }

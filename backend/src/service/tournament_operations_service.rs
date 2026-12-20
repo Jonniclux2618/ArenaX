@@ -15,8 +15,9 @@ use crate::models::{
     CreateTournamentRequest, CreateTournamentTemplateRequest,
     CreateTournamentTemplateVersionRequest, ExpiredReservation, OfflineMatchResult,
     OfflineMatchResultPayload, OfflineMatchResultReconciliation, OfflineMatchResultRequest,
-    PendingDispute, PublishTournamentTemplateRequest, StalledRound, TournamentOperationsReport,
-    TournamentTemplate, TournamentTemplatePublication, TournamentTemplateVersion, UnassignedMatch,
+    PendingDispute, PublishTournamentTemplateRequest, RulePackValidationReport, StalledRound,
+    TournamentOperationsReport, TournamentRulePackValidator, TournamentTemplate,
+    TournamentTemplatePublication, TournamentTemplateVersion, UnassignedMatch,
 };
 use crate::service::tournament_service::TournamentService;
 
@@ -939,6 +940,15 @@ impl TournamentOperationsService {
         })
     }
 
+    pub fn validate_rule_pack(
+        &self,
+        request: &CreateTournamentRequest,
+    ) -> RulePackValidationReport {
+        RulePackValidationReport::from_errors(TournamentRulePackValidator::validate_request(
+            request,
+        ))
+    }
+
     async fn get_template(&self, template_id: Uuid) -> Result<TournamentTemplate, ApiError> {
         let row = sqlx::query_as::<_, TemplateRow>(
             r#"SELECT id, owner_id, name, current_version, created_at, updated_at
@@ -1033,30 +1043,12 @@ impl TournamentOperationsService {
     }
 
     fn validate_request(&self, request: &CreateTournamentRequest) -> Result<(), ApiError> {
-        if request.name.trim().is_empty() {
-            return Err(ApiError::bad_request("Tournament name is required"));
+        let errors = TournamentRulePackValidator::validate_request(request);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::ValidationFailed(errors))
         }
-        if request.game.trim().is_empty() {
-            return Err(ApiError::bad_request("Tournament game is required"));
-        }
-        if request.max_participants < 2 {
-            return Err(ApiError::bad_request(
-                "Tournament must have at least 2 participants",
-            ));
-        }
-        if request.entry_fee < 0 {
-            return Err(ApiError::bad_request("Entry fee cannot be negative"));
-        }
-        if request.start_time <= Utc::now() {
-            return Err(ApiError::bad_request("Start time must be in the future"));
-        }
-        if request.registration_deadline >= request.start_time {
-            return Err(ApiError::bad_request(
-                "Registration deadline must be before start time",
-            ));
-        }
-        request.parse_timezone().map_err(ApiError::bad_request)?;
-        Ok(())
     }
 
     async fn audit_in_tx(

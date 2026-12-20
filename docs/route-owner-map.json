@@ -968,6 +968,10 @@
       "owner": "rust-backend",
       "type": "canonical"
     },
+    "POST /api/tournaments/rule-packs/validate": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
     "POST /api/tournaments/{id}/advance": {
       "owner": "rust-backend",
       "type": "canonical"

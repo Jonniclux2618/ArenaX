@@ -6,8 +6,9 @@ use uuid::Uuid;
 use crate::api_error::ApiError;
 use crate::auth::middleware::ClaimsExt;
 use crate::models::{
-    CreateTournamentTemplateRequest, CreateTournamentTemplateVersionRequest,
-    OfflineMatchResultRequest, PublishTournamentTemplateRequest, TournamentOperationsQuery,
+    CreateTournamentRequest, CreateTournamentTemplateRequest,
+    CreateTournamentTemplateVersionRequest, OfflineMatchResultRequest,
+    PublishTournamentTemplateRequest, TournamentOperationsQuery,
 };
 use crate::service::tournament_operations_service::TournamentOperationsService;
 
@@ -119,6 +120,20 @@ pub async fn get_operations_report(
     Ok(HttpResponse::Ok().json(report))
 }
 
+pub async fn validate_rule_pack(
+    svc: web::Data<Arc<TournamentOperationsService>>,
+    req: HttpRequest,
+    body: web::Json<CreateTournamentRequest>,
+) -> Result<HttpResponse, ApiError> {
+    require_organizer(&req)?;
+    let report = svc.validate_rule_pack(&body);
+    if report.valid {
+        Ok(HttpResponse::Ok().json(report))
+    } else {
+        Ok(HttpResponse::UnprocessableEntity().json(report))
+    }
+}
+
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/tournaments")
@@ -140,6 +155,7 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
                 "/{id}/offline-results/{result_id}/reconcile",
                 web::post().to(reconcile_offline_result),
             )
-            .route("/operations", web::get().to(get_operations_report)),
+            .route("/operations", web::get().to(get_operations_report))
+            .route("/rule-packs/validate", web::post().to(validate_rule_pack)),
     );
 }

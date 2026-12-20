@@ -19,6 +19,8 @@ import accessControlRoutes from './access-control.routes';
 import crossGameAssetRoutes from './cross-game-asset.routes';
 import i18nRoutes from './i18n.routes';
 import paymentWebhookRoutes from './payment-webhook.routes';
+import clubsRoutes from './clubs.routes';
+import invitationsRoutes from './invitations.routes';
 
 
 import { publicRateLimiter } from '../middleware/rate-limit.middleware';
@@ -68,6 +70,8 @@ mountVersioned('/soroban', sorobanRoutes);
 mountVersioned('/wallets', walletRoutes);
 mountVersioned('/wallet', walletRoutes);
 mountVersioned('/analytics', analyticsRoutes);
+mountVersioned('/clubs', clubsRoutes);
+mountVersioned('/invitations', invitationsRoutes);
 router.use('/v1/achievements', achievementRoutes);
 router.use('/v1/tournaments', tournamentRoutes);
 router.use('/v1/search', searchRoutes);

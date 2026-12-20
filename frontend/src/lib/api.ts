@@ -52,6 +52,15 @@ import { AuthApiError } from "./authErrors";
 import { coordinateTokenRefresh } from "./authSessionSync";
 import { API_BASE } from "./constants";
 import { pinnedFetch } from "../api/certificatePinning";
+import {
+  ClubOnboarding,
+  ClubPendingMembership,
+  ClubParticipationReport,
+  ClubRecoveryRequest,
+  ClubSummary,
+  InvitationAcceptance,
+  InvitationPreview,
+} from "@/types/club";
 
 // ---------------------------------------------------------------------------
 // ApiClient
@@ -976,6 +985,154 @@ class ApiClient {
   async refreshLeaderboard(category: string): Promise<{ message: string }> {
     return this.request<{ message: string }>(
       `/v1/leaderboards/${category}/refresh`,
+      { method: "POST" },
+    );
+  }
+
+  // ── Clubs, invitations, and succession ──────────────────────────────────────
+
+  async createClub(name: string): Promise<ClubSummary> {
+    return this.request<ClubSummary>("/v1/clubs", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+  }
+
+  async getMyClubs(): Promise<ClubSummary[]> {
+    return this.request<ClubSummary[]>("/v1/clubs/mine");
+  }
+
+  async getClubOnboarding(clubId: string): Promise<ClubOnboarding> {
+    return this.request<ClubOnboarding>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/onboarding`,
+    );
+  }
+
+  async updateClubOnboarding(
+    clubId: string,
+    update: {
+      name?: string;
+      description?: string | null;
+      rules?: string | null;
+      safetySettings?: {
+        visibility?: "PUBLIC" | "INVITE_ONLY";
+        requireApproval?: boolean;
+      };
+      completedSteps?: Partial<Record<"profile" | "rules" | "safety", boolean>>;
+    },
+  ): Promise<ClubOnboarding> {
+    return this.request<ClubOnboarding>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/onboarding`,
+      { method: "PATCH", body: JSON.stringify(update) },
+    );
+  }
+
+  async publishClub(clubId: string): Promise<ClubSummary> {
+    return this.request<ClubSummary>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/publish`,
+      { method: "POST" },
+    );
+  }
+
+  async getPendingClubMemberships(clubId: string): Promise<ClubPendingMembership[]> {
+    return this.request<ClubPendingMembership[]>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/memberships/pending`,
+    );
+  }
+
+  async reviewClubMembership(
+    clubId: string,
+    userId: string,
+    approve: boolean,
+  ): Promise<ClubPendingMembership> {
+    return this.request<ClubPendingMembership>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/memberships/${encodeURIComponent(userId)}/review`,
+      { method: "POST", body: JSON.stringify({ approve }) },
+    );
+  }
+
+  async createInvitationLink(input: {
+    targetType: "CLUB" | "TOURNAMENT";
+    targetId: string;
+    expiresInHours?: number;
+    maxUses?: number;
+  }): Promise<{
+    id: string;
+    token: string;
+    targetType: "CLUB" | "TOURNAMENT";
+    expiresAt: string;
+    maxUses: number;
+  }> {
+    return this.request("/v1/invitations", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async revokeInvitationLink(invitationId: string): Promise<{ revoked: boolean }> {
+    return this.request<{ revoked: boolean }>(
+      `/v1/invitations/${encodeURIComponent(invitationId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  async previewInvitation(token: string): Promise<InvitationPreview> {
+    return this.request<InvitationPreview>("/v1/invitations/preview", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  }
+
+  async acceptInvitation(token: string): Promise<InvitationAcceptance> {
+    return this.request<InvitationAcceptance>("/v1/invitations/accept", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+  }
+
+  async getClubParticipationReport(
+    clubId: string,
+    days: 7 | 30 | 90 = 30,
+  ): Promise<ClubParticipationReport> {
+    return this.request<ClubParticipationReport>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/reports/participation?days=${days}`,
+    );
+  }
+
+  async requestClubRecovery(
+    clubId: string,
+    reason: string,
+  ): Promise<ClubRecoveryRequest> {
+    return this.request<ClubRecoveryRequest>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/recovery-requests`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+    );
+  }
+
+  async getClubRecoveryRequests(clubId: string): Promise<ClubRecoveryRequest[]> {
+    return this.request<ClubRecoveryRequest[]>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/recovery-requests`,
+    );
+  }
+
+  async reviewClubRecovery(
+    clubId: string,
+    requestId: string,
+    decision: "APPROVE" | "REJECT",
+    reason?: string,
+  ): Promise<ClubRecoveryRequest> {
+    return this.request<ClubRecoveryRequest>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/recovery-requests/${encodeURIComponent(requestId)}/reviews`,
+      { method: "POST", body: JSON.stringify({ decision, reason }) },
+    );
+  }
+
+  async completeClubRecovery(
+    clubId: string,
+    requestId: string,
+  ): Promise<ClubRecoveryRequest> {
+    return this.request<ClubRecoveryRequest>(
+      `/v1/clubs/${encodeURIComponent(clubId)}/recovery-requests/${encodeURIComponent(requestId)}/complete`,
       { method: "POST" },
     );
   }

@@ -7,6 +7,8 @@ import { getTournamentBannerUrl } from "@/lib/tournamentImageSizes";
 import { Card } from "@/components/ui/Card";
 import { Trophy, Users, Calendar, Zap } from "lucide-react";
 import { TournamentShareButton } from "@/components/tournaments/TournamentShareButton";
+import { TournamentInvitationButton } from "@/components/tournaments/TournamentInvitationButton";
+import { useAuth } from "@/hooks/useAuth";
 
 interface TournamentHeaderProps {
   tournament: Tournament;
@@ -50,6 +52,7 @@ const statusConfig: Record<
 };
 
 export function TournamentHeader({ tournament, bannerSizes }: TournamentHeaderProps) {
+  const { user } = useAuth();
   const status = statusConfig[tournament.status];
   const startDate = new Date(tournament.startTime);
   const participantPercentage = Math.round(
@@ -99,6 +102,9 @@ export function TournamentHeader({ tournament, bannerSizes }: TournamentHeaderPr
                 tournament={tournament}
                 variant="icon"
               />
+            )}
+            {user?.id === tournament.createdBy && (
+              <TournamentInvitationButton tournamentId={tournament.id} />
             )}
           </div>
 

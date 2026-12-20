@@ -40,12 +40,19 @@ export type DatabaseTransactionClient = Pick<
     | 'featureFlag'
     | 'featureFlagAuditLog'
     | 'apiKey'
+    | 'club'
+    | 'clubMembership'
+    | 'invitationLink'
+    | 'invitationRedemption'
+    | 'clubRecoveryRequest'
+    | 'clubRecoveryReview'
+    | 'clubAuditEvent'
+    | '$queryRaw'
 >;
 
 export interface DatabaseClient extends DatabaseTransactionClient {
     $transaction<T>(fn: (tx: DatabaseTransactionClient) => Promise<T>): Promise<T>;
     $disconnect(): Promise<void>;
-    $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: any[]): Promise<T>;
     $use(cb: (params: any, next: (params: any) => Promise<any>) => Promise<any>): void;
 }
 

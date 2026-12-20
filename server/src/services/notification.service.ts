@@ -8,6 +8,7 @@ export type NotificationType =
   | 'payment_received'
   | 'friend_request'
   | 'tournament_started'
+  | 'club_recovery_requested'
   | 'system_alert'
 
 export interface Notification {
@@ -236,6 +237,7 @@ export class NotificationService {
         payment_received: true,
         friend_request: true,
         tournament_started: true,
+        club_recovery_requested: true,
         system_alert: true,
       },
     }
@@ -281,6 +283,8 @@ export class NotificationService {
     return stats
   }
 }
+
+export const notificationService = new NotificationService()
 
 export function createNotificationService() {
   return new NotificationService()

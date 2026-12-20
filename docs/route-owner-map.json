@@ -936,6 +936,70 @@
       "owner": "typescript-server",
       "type": "canonical"
     },
+    "GET /api/v1/clubs/mine": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/clubs/:clubId/onboarding": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/clubs/:clubId/memberships/pending": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/clubs/:clubId/reports/participation": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/clubs/:clubId/recovery-requests": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "PATCH /api/v1/clubs/:clubId/onboarding": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/clubs": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/clubs/:clubId/publish": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/clubs/:clubId/memberships/:userId/review": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/clubs/:clubId/recovery-requests": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/clubs/:clubId/recovery-requests/:requestId/complete": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/clubs/:clubId/recovery-requests/:requestId/reviews": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "DELETE /api/v1/invitations/:id": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/invitations": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/invitations/accept": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/invitations/preview": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
     "GET /api/v1/paystack": {
       "owner": "typescript-server",
       "type": "canonical"

@@ -35,6 +35,7 @@ pub mod batch_handler;
 pub mod experiment_handler;
 pub mod privacy_deletion_handler;
 pub mod tournament_handler;
+pub mod tournament_operations_handler;
 pub mod users;
 pub mod wallet;
 pub mod gas_estimation_handler;

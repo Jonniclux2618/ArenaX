@@ -372,6 +372,10 @@
       "owner": "rust-backend",
       "type": "canonical"
     },
+    "GET /api/tournaments/templates/{id}/versions": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
     "GET /api/users/me": {
       "owner": "rust-backend",
       "type": "canonical"
@@ -937,6 +941,18 @@
       "type": "canonical"
     },
     "POST /api/tournaments": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/tournaments/templates": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/tournaments/templates/{id}/publish": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/tournaments/templates/{id}/versions": {
       "owner": "rust-backend",
       "type": "canonical"
     },

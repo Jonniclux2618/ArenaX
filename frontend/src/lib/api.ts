@@ -4,6 +4,7 @@ import {
   CreateTournamentRequest,
   TournamentFilters,
 } from "../types/tournament";
+import { Club, ClubApplication, ClubFilters, ClubMembershipState } from "../types/club";
 import {
   Match,
   MatchFilters,
@@ -418,6 +419,48 @@ class ApiClient {
         }),
       },
     );
+  }
+
+  // ── Clubs ────────────────────────────────────────────────────────────────────
+
+  async getClubs(filters: ClubFilters = {}): Promise<Club[]> {
+    const params = new URLSearchParams();
+    if (filters.search) params.set("search", filters.search);
+    if (filters.gameId) params.set("gameId", filters.gameId);
+    if (filters.rating !== undefined) params.set("rating", String(filters.rating));
+    if (filters.recruitingOnly) params.set("recruitingOnly", "true");
+    const queryString = params.toString();
+    const query = queryString ? `?${queryString}` : "";
+    return this.request<Club[]>(`/clubs${query}`);
+  }
+
+  async getClub(slug: string): Promise<Club> {
+    return this.request<Club>(`/clubs/${encodeURIComponent(slug)}`);
+  }
+
+  async getClubMembership(clubId: string): Promise<ClubMembershipState> {
+    return this.request<ClubMembershipState>(
+      `/clubs/${encodeURIComponent(clubId)}/membership/me`,
+    );
+  }
+
+  async applyToClub(clubId: string): Promise<ClubApplication> {
+    return this.request<ClubApplication>(`/clubs/${encodeURIComponent(clubId)}/applications`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+
+  async withdrawClubApplication(clubId: string): Promise<ClubApplication> {
+    return this.request<ClubApplication>(`/clubs/${encodeURIComponent(clubId)}/applications/me`, {
+      method: "DELETE",
+    });
+  }
+
+  async leaveClub(clubId: string): Promise<ClubApplication> {
+    return this.request<ClubApplication>(`/clubs/${encodeURIComponent(clubId)}/members/me`, {
+      method: "DELETE",
+    });
   }
 
   // ── Wallet / Payments ────────────────────────────────────────────────────────

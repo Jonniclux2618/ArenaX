@@ -372,6 +372,10 @@
       "owner": "rust-backend",
       "type": "canonical"
     },
+    "GET /api/tournaments/operations": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
     "GET /api/tournaments/templates/{id}/versions": {
       "owner": "rust-backend",
       "type": "canonical"

@@ -7,7 +7,7 @@ use crate::api_error::ApiError;
 use crate::auth::middleware::ClaimsExt;
 use crate::models::{
     CreateTournamentTemplateRequest, CreateTournamentTemplateVersionRequest,
-    OfflineMatchResultRequest, PublishTournamentTemplateRequest,
+    OfflineMatchResultRequest, PublishTournamentTemplateRequest, TournamentOperationsQuery,
 };
 use crate::service::tournament_operations_service::TournamentOperationsService;
 
@@ -103,6 +103,22 @@ pub async fn reconcile_offline_result(
     Ok(HttpResponse::Ok().json(report))
 }
 
+pub async fn get_operations_report(
+    svc: web::Data<Arc<TournamentOperationsService>>,
+    req: HttpRequest,
+    query: web::Query<TournamentOperationsQuery>,
+) -> Result<HttpResponse, ApiError> {
+    let (actor_id, is_admin) = require_organizer(&req)?;
+    let report = svc
+        .get_operations_report(
+            actor_id,
+            is_admin,
+            query.stalled_after_minutes.unwrap_or(30),
+        )
+        .await?;
+    Ok(HttpResponse::Ok().json(report))
+}
+
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/tournaments")
@@ -123,6 +139,7 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
             .route(
                 "/{id}/offline-results/{result_id}/reconcile",
                 web::post().to(reconcile_offline_result),
-            ),
+            )
+            .route("/operations", web::get().to(get_operations_report)),
     );
 }

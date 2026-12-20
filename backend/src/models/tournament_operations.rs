@@ -98,3 +98,60 @@ pub struct OfflineMatchResultReconciliation {
     pub online_status: String,
     pub conflict_reason: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TournamentOperationsQuery {
+    pub stalled_after_minutes: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TournamentOperationsReport {
+    pub generated_at: DateTime<Utc>,
+    pub stalled_after_minutes: i32,
+    pub stalled_rounds: Vec<StalledRound>,
+    pub unassigned_matches: Vec<UnassignedMatch>,
+    pub expired_reservations: Vec<ExpiredReservation>,
+    pub pending_disputes: Vec<PendingDispute>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StalledRound {
+    pub tournament_id: Uuid,
+    pub round_id: Uuid,
+    pub round_number: i32,
+    pub status: String,
+    pub updated_at: DateTime<Utc>,
+    pub corrective_link: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnassignedMatch {
+    pub tournament_id: Uuid,
+    pub match_id: Uuid,
+    pub round_id: Option<Uuid>,
+    pub match_number: i32,
+    pub status: String,
+    pub player1_id: Option<Uuid>,
+    pub player2_id: Option<Uuid>,
+    pub corrective_link: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExpiredReservation {
+    pub tournament_id: Uuid,
+    pub player_id: Uuid,
+    pub status: String,
+    pub expires_at: DateTime<Utc>,
+    pub corrective_link: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingDispute {
+    pub dispute_id: Uuid,
+    pub match_id: Uuid,
+    pub disputing_player_id: Uuid,
+    pub reason: String,
+    pub status: i32,
+    pub created_at: DateTime<Utc>,
+    pub corrective_link: String,
+}

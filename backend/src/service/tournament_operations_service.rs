@@ -13,9 +13,10 @@ use crate::api_error::ApiError;
 use crate::db::DbPool;
 use crate::models::{
     CreateTournamentRequest, CreateTournamentTemplateRequest,
-    CreateTournamentTemplateVersionRequest, OfflineMatchResult, OfflineMatchResultPayload,
-    OfflineMatchResultReconciliation, OfflineMatchResultRequest, PublishTournamentTemplateRequest,
-    TournamentTemplate, TournamentTemplatePublication, TournamentTemplateVersion,
+    CreateTournamentTemplateVersionRequest, ExpiredReservation, OfflineMatchResult,
+    OfflineMatchResultPayload, OfflineMatchResultReconciliation, OfflineMatchResultRequest,
+    PendingDispute, PublishTournamentTemplateRequest, StalledRound, TournamentOperationsReport,
+    TournamentTemplate, TournamentTemplatePublication, TournamentTemplateVersion, UnassignedMatch,
 };
 use crate::service::tournament_service::TournamentService;
 
@@ -64,6 +65,44 @@ struct TournamentMatchResultRow {
     winner_id: Option<Uuid>,
     player1_score: Option<i32>,
     player2_score: Option<i32>,
+}
+
+#[derive(Debug, FromRow)]
+struct StalledRoundRow {
+    tournament_id: Uuid,
+    round_id: Uuid,
+    round_number: i32,
+    status: String,
+    updated_at: chrono::DateTime<Utc>,
+}
+
+#[derive(Debug, FromRow)]
+struct UnassignedMatchRow {
+    tournament_id: Uuid,
+    match_id: Uuid,
+    round_id: Option<Uuid>,
+    match_number: i32,
+    status: String,
+    player1_id: Option<Uuid>,
+    player2_id: Option<Uuid>,
+}
+
+#[derive(Debug, FromRow)]
+struct ExpiredReservationRow {
+    tournament_id: Uuid,
+    player_id: Uuid,
+    status: String,
+    expires_at: chrono::DateTime<Utc>,
+}
+
+#[derive(Debug, FromRow)]
+struct PendingDisputeRow {
+    dispute_id: Uuid,
+    match_id: Uuid,
+    disputing_player_id: Uuid,
+    reason: String,
+    status: i32,
+    created_at: chrono::DateTime<Utc>,
 }
 
 pub struct TournamentOperationsService {
@@ -695,6 +734,209 @@ impl TournamentOperationsService {
 
         tx.commit().await.map_err(ApiError::database_error)?;
         Ok(report)
+    }
+
+    pub async fn get_operations_report(
+        &self,
+        actor_id: Uuid,
+        is_admin: bool,
+        stalled_after_minutes: i32,
+    ) -> Result<TournamentOperationsReport, ApiError> {
+        let stalled_after_minutes = stalled_after_minutes.clamp(5, 1_440);
+        let mut tx = self
+            .db_pool
+            .begin()
+            .await
+            .map_err(ApiError::database_error)?;
+
+        let stalled_rows = if is_admin {
+            sqlx::query_as::<_, StalledRoundRow>(
+                r#"SELECT tr.tournament_id, tr.id AS round_id, tr.round_number,
+                          tr.status, tr.updated_at
+                   FROM tournament_rounds tr
+                   JOIN tournaments t ON t.id = tr.tournament_id
+                   WHERE tr.status = 'in_progress'
+                     AND tr.updated_at < NOW() - ($1 * INTERVAL '1 minute')
+                   ORDER BY tr.updated_at ASC"#,
+            )
+            .bind(stalled_after_minutes)
+            .fetch_all(&mut *tx)
+            .await
+        } else {
+            sqlx::query_as::<_, StalledRoundRow>(
+                r#"SELECT tr.tournament_id, tr.id AS round_id, tr.round_number,
+                          tr.status, tr.updated_at
+                   FROM tournament_rounds tr
+                   JOIN tournaments t ON t.id = tr.tournament_id
+                   WHERE t.created_by = $1
+                     AND tr.status = 'in_progress'
+                     AND tr.updated_at < NOW() - ($2 * INTERVAL '1 minute')
+                   ORDER BY tr.updated_at ASC"#,
+            )
+            .bind(actor_id)
+            .bind(stalled_after_minutes)
+            .fetch_all(&mut *tx)
+            .await
+        }
+        .map_err(ApiError::database_error)?;
+
+        let unassigned_rows = if is_admin {
+            sqlx::query_as::<_, UnassignedMatchRow>(
+                r#"SELECT tm.tournament_id, tm.id AS match_id, tm.round_id,
+                          tm.match_number, tm.status, tm.player1_id, tm.player2_id
+                   FROM tournament_matches tm
+                   JOIN tournaments t ON t.id = tm.tournament_id
+                   WHERE tm.status IN ('pending', 'scheduled')
+                     AND (tm.player1_id IS NULL OR tm.player2_id IS NULL)
+                   ORDER BY tm.created_at ASC"#,
+            )
+            .fetch_all(&mut *tx)
+            .await
+        } else {
+            sqlx::query_as::<_, UnassignedMatchRow>(
+                r#"SELECT tm.tournament_id, tm.id AS match_id, tm.round_id,
+                          tm.match_number, tm.status, tm.player1_id, tm.player2_id
+                   FROM tournament_matches tm
+                   JOIN tournaments t ON t.id = tm.tournament_id
+                   WHERE t.created_by = $1
+                     AND tm.status IN ('pending', 'scheduled')
+                     AND (tm.player1_id IS NULL OR tm.player2_id IS NULL)
+                   ORDER BY tm.created_at ASC"#,
+            )
+            .bind(actor_id)
+            .fetch_all(&mut *tx)
+            .await
+        }
+        .map_err(ApiError::database_error)?;
+
+        let expired_rows = if is_admin {
+            sqlx::query_as::<_, ExpiredReservationRow>(
+                r#"SELECT pr.tournament_id, pr.player_id, pr.status, pr.expires_at
+                   FROM payment_reservations pr
+                   JOIN tournaments t ON t.id = pr.tournament_id
+                   WHERE pr.status = 'reserved' AND pr.expires_at <= NOW()
+                   ORDER BY pr.expires_at ASC"#,
+            )
+            .fetch_all(&mut *tx)
+            .await
+        } else {
+            sqlx::query_as::<_, ExpiredReservationRow>(
+                r#"SELECT pr.tournament_id, pr.player_id, pr.status, pr.expires_at
+                   FROM payment_reservations pr
+                   JOIN tournaments t ON t.id = pr.tournament_id
+                   WHERE t.created_by = $1
+                     AND pr.status = 'reserved'
+                     AND pr.expires_at <= NOW()
+                   ORDER BY pr.expires_at ASC"#,
+            )
+            .bind(actor_id)
+            .fetch_all(&mut *tx)
+            .await
+        }
+        .map_err(ApiError::database_error)?;
+
+        let dispute_rows = if is_admin {
+            sqlx::query_as::<_, PendingDisputeRow>(
+                r#"SELECT md.id AS dispute_id, md.match_id,
+                          md.disputing_player_id, md.reason, md.status, md.created_at
+                   FROM match_disputes md
+                   JOIN matches m ON m.id = md.match_id
+                   JOIN tournaments t ON t.id = m.tournament_id
+                   WHERE md.status = 0
+                   ORDER BY md.created_at ASC"#,
+            )
+            .fetch_all(&mut *tx)
+            .await
+        } else {
+            sqlx::query_as::<_, PendingDisputeRow>(
+                r#"SELECT md.id AS dispute_id, md.match_id,
+                          md.disputing_player_id, md.reason, md.status, md.created_at
+                   FROM match_disputes md
+                   JOIN matches m ON m.id = md.match_id
+                   JOIN tournaments t ON t.id = m.tournament_id
+                   WHERE t.created_by = $1 AND md.status = 0
+                   ORDER BY md.created_at ASC"#,
+            )
+            .bind(actor_id)
+            .fetch_all(&mut *tx)
+            .await
+        }
+        .map_err(ApiError::database_error)?;
+
+        let stalled_rounds = stalled_rows
+            .into_iter()
+            .map(|row| StalledRound {
+                tournament_id: row.tournament_id,
+                round_id: row.round_id,
+                round_number: row.round_number,
+                status: row.status,
+                updated_at: row.updated_at,
+                corrective_link: format!("/api/tournaments/{}/advance", row.tournament_id),
+            })
+            .collect::<Vec<_>>();
+        let unassigned_matches = unassigned_rows
+            .into_iter()
+            .map(|row| UnassignedMatch {
+                tournament_id: row.tournament_id,
+                match_id: row.match_id,
+                round_id: row.round_id,
+                match_number: row.match_number,
+                status: row.status,
+                player1_id: row.player1_id,
+                player2_id: row.player2_id,
+                corrective_link: format!("/tournaments/{}/bracket", row.tournament_id),
+            })
+            .collect::<Vec<_>>();
+        let expired_reservations = expired_rows
+            .into_iter()
+            .map(|row| ExpiredReservation {
+                tournament_id: row.tournament_id,
+                player_id: row.player_id,
+                status: row.status,
+                expires_at: row.expires_at,
+                corrective_link: format!("/api/tournaments/{}/register", row.tournament_id),
+            })
+            .collect::<Vec<_>>();
+        let pending_disputes = dispute_rows
+            .into_iter()
+            .map(|row| PendingDispute {
+                dispute_id: row.dispute_id,
+                match_id: row.match_id,
+                disputing_player_id: row.disputing_player_id,
+                reason: row.reason,
+                status: row.status,
+                created_at: row.created_at,
+                corrective_link: format!("/api/disputes/{}", row.dispute_id),
+            })
+            .collect::<Vec<_>>();
+
+        self.audit_in_tx(
+            &mut tx,
+            actor_id,
+            "operations_viewed",
+            "tournament_operations",
+            Uuid::new_v4(),
+            serde_json::json!({
+                "is_admin": is_admin,
+                "stalled_after_minutes": stalled_after_minutes,
+                "stalled_rounds": stalled_rounds.len(),
+                "unassigned_matches": unassigned_matches.len(),
+                "expired_reservations": expired_reservations.len(),
+                "pending_disputes": pending_disputes.len(),
+            }),
+        )
+        .await?;
+
+        tx.commit().await.map_err(ApiError::database_error)?;
+
+        Ok(TournamentOperationsReport {
+            generated_at: Utc::now(),
+            stalled_after_minutes,
+            stalled_rounds,
+            unassigned_matches,
+            expired_reservations,
+            pending_disputes,
+        })
     }
 
     async fn get_template(&self, template_id: Uuid) -> Result<TournamentTemplate, ApiError> {

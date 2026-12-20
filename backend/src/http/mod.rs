@@ -40,6 +40,12 @@ pub mod wallet;
 pub mod gas_estimation_handler;
 pub mod webhook_handler;
 
+// Club capabilities
+pub mod club_event_handler;
+pub mod club_activity_handler;
+pub mod club_announcement_handler;
+pub mod club_appeal_handler;
+
 // TODO: Add more Channel modules as implemented:
 // pub mod auth;
 // pub mod matches;

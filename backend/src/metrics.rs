@@ -397,6 +397,136 @@ pub static ANALYTICS_DASHBOARD_DEGRADED_TOTAL: Lazy<IntCounterVec> = Lazy::new(|
     counter
 });
 
+// ── Club capabilities (#360, #361, #362, #363) ───────────────────────────────
+//
+// All club metrics use bounded, low-cardinality labels only. User IDs, club
+// IDs, event IDs and other identifiers are deliberately excluded: they belong
+// in structured logs/spans (correlated by `correlation_id`), never in metric
+// labels, so a single scrape cannot grow unbounded or leak membership data.
+
+/// Club event RSVP outcomes (#360). `outcome` is one of `reserved`,
+/// `waitlisted`, `cancelled`, `capacity_full`, `duplicate`, `conflict_warning`,
+/// `invalid_transition`, or `unauthorized`.
+pub static CLUB_EVENT_RSVP_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "club_event_rsvp_total",
+            "Club event RSVP attempts by outcome",
+        ),
+        &["outcome"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+/// Club event RSVP latency in seconds, labeled by outcome.
+pub static CLUB_EVENT_RSVP_DURATION_SECONDS: Lazy<HistogramVec> = Lazy::new(|| {
+    let histogram = HistogramVec::new(
+        prometheus::HistogramOpts::new(
+            "club_event_rsvp_duration_seconds",
+            "Club event RSVP handling latency in seconds",
+        )
+        .buckets(vec![0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5]),
+        &["outcome"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(histogram.clone()))
+        .expect("metric can be registered");
+    histogram
+});
+
+/// Overlapping-event warnings surfaced to a member without mutating existing
+/// reservations (#360). `scope` is `create` or `rsvp`.
+pub static CLUB_EVENT_OVERLAP_WARNINGS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "club_event_overlap_warnings_total",
+            "Overlapping club event warnings emitted, by scope",
+        ),
+        &["scope"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+/// Club activity summary generation outcomes (#361). `outcome` is `generated`,
+/// `empty`, `unauthorized`, or `failed`.
+pub static CLUB_ACTIVITY_SUMMARY_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "club_activity_summary_total",
+            "Club activity summary generations by outcome",
+        ),
+        &["outcome"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+/// Items removed from club activity summaries by privacy filtering (#361).
+/// `reason` is one of `blocked`, `muted`, `consent_withheld`,
+/// `visibility_private`, or `hidden_member`.
+pub static CLUB_ACTIVITY_SUMMARY_FILTERED_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "club_activity_summary_filtered_total",
+            "Club activity summary items filtered out for privacy, by reason",
+        ),
+        &["reason"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+/// Club announcement lifecycle outcomes (#362). `action` is `publish`,
+/// `deliver`, `acknowledge`, or `expire`; `outcome` is a bounded result such
+/// as `ok`, `duplicate`, `unauthorized`, `expired`, or `failed`.
+pub static CLUB_ANNOUNCEMENT_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "club_announcement_total",
+            "Club announcement lifecycle operations by action and outcome",
+        ),
+        &["action", "outcome"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+/// Club membership appeal outcomes (#363). `stage` is `submit` or `review`;
+/// `outcome` is a bounded result such as `ok`, `duplicate`, `unauthorized`,
+/// `invalid_transition`, `reviewer_not_independent`, or `failed`.
+pub static CLUB_MEMBERSHIP_APPEAL_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "club_membership_appeal_total",
+            "Club membership appeal operations by stage and outcome",
+        ),
+        &["stage", "outcome"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
 /// Count of WebSocket messages dropped for exceeding the per-connection
 /// rate limit (#1083), labeled by user so a single flooding user stands out.
 pub static WS_MESSAGES_RATE_LIMITED_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
@@ -507,6 +637,13 @@ pub fn init_metrics() {
     Lazy::force(&ANALYTICS_DASHBOARD_QUERY_DURATION_SECONDS);
     Lazy::force(&ANALYTICS_DASHBOARD_BUDGET_VIOLATIONS_TOTAL);
     Lazy::force(&ANALYTICS_DASHBOARD_DEGRADED_TOTAL);
+    Lazy::force(&CLUB_EVENT_RSVP_TOTAL);
+    Lazy::force(&CLUB_EVENT_RSVP_DURATION_SECONDS);
+    Lazy::force(&CLUB_EVENT_OVERLAP_WARNINGS_TOTAL);
+    Lazy::force(&CLUB_ACTIVITY_SUMMARY_TOTAL);
+    Lazy::force(&CLUB_ACTIVITY_SUMMARY_FILTERED_TOTAL);
+    Lazy::force(&CLUB_ANNOUNCEMENT_TOTAL);
+    Lazy::force(&CLUB_MEMBERSHIP_APPEAL_TOTAL);
 
     // Process-level metrics (process_resident_memory_bytes, process_cpu_seconds_total,
     // open fds, ...) — only available on Linux in prometheus crate.
@@ -695,6 +832,65 @@ pub fn record_analytics_dashboard_incomplete(query_name: &str) {
         .inc();
 }
 
+/// Record a club event RSVP outcome (#360) and its handling latency.
+///
+/// `outcome` must be one of the bounded values documented on
+/// `CLUB_EVENT_RSVP_TOTAL`; identifiers (user, club, event) are intentionally
+/// not accepted here — attach them to the ambient tracing span instead.
+pub fn record_club_event_rsvp(outcome: &str, elapsed_secs: f64) {
+    CLUB_EVENT_RSVP_TOTAL
+        .with_label_values(&[outcome])
+        .inc();
+    CLUB_EVENT_RSVP_DURATION_SECONDS
+        .with_label_values(&[outcome])
+        .observe(elapsed_secs);
+}
+
+/// Record an overlapping-event warning surfaced to a member (#360).
+/// `scope` is `create` or `rsvp`.
+pub fn record_club_event_overlap_warning(scope: &str) {
+    CLUB_EVENT_OVERLAP_WARNINGS_TOTAL
+        .with_label_values(&[scope])
+        .inc();
+}
+
+/// Record a club activity summary generation outcome (#361).
+pub fn record_club_activity_summary(outcome: &str) {
+    CLUB_ACTIVITY_SUMMARY_TOTAL
+        .with_label_values(&[outcome])
+        .inc();
+}
+
+/// Record `count` activity summary items removed by privacy filtering (#361).
+/// `reason` is one of `blocked`, `muted`, `consent_withheld`,
+/// `visibility_private`, or `hidden_member`.
+pub fn record_club_activity_summary_filtered(reason: &str, count: u64) {
+    if count == 0 {
+        return;
+    }
+    CLUB_ACTIVITY_SUMMARY_FILTERED_TOTAL
+        .with_label_values(&[reason])
+        .inc_by(count);
+}
+
+/// Record a club announcement lifecycle operation (#362).
+/// `action` is `publish`, `deliver`, `acknowledge`, or `expire`.
+pub fn record_club_announcement(action: &str, outcome: &str) {
+    CLUB_ANNOUNCEMENT_TOTAL
+        .with_label_values(&[action, outcome])
+        .inc();
+}
+
+/// Record a club membership appeal operation (#363).
+/// `stage` is `submit` or `review`; `outcome` is a bounded result such as
+/// `ok`, `duplicate`, `unauthorized`, `invalid_transition`,
+/// `reviewer_not_independent`, or `failed`.
+pub fn record_club_membership_appeal(stage: &str, outcome: &str) {
+    CLUB_MEMBERSHIP_APPEAL_TOTAL
+        .with_label_values(&[stage, outcome])
+        .inc();
+}
+
 pub async fn metrics_handler() -> Result<HttpResponse> {
     let encoder = TextEncoder::new();
     let metric_families = REGISTRY.gather();
@@ -837,6 +1033,99 @@ mod analytics_metrics_tests {
         assert!(
             ANALYTICS_DASHBOARD_DEGRADED_TOTAL
                 .with_label_values(&["test.incomplete", "incomplete"])
+                .get() >= 1
+        );
+    }
+}
+
+#[cfg(test)]
+mod club_metrics_tests {
+    use super::*;
+
+    #[test]
+    fn rsvp_outcomes_and_latency_are_recorded() {
+        record_club_event_rsvp("capacity_full", 0.02);
+        record_club_event_rsvp("duplicate", 0.01);
+
+        assert!(
+            CLUB_EVENT_RSVP_TOTAL
+                .with_label_values(&["capacity_full"])
+                .get() >= 1
+        );
+        assert!(
+            CLUB_EVENT_RSVP_TOTAL
+                .with_label_values(&["duplicate"])
+                .get() >= 1
+        );
+        assert!(
+            CLUB_EVENT_RSVP_DURATION_SECONDS
+                .with_label_values(&["capacity_full"])
+                .get_sample_count()
+                >= 1
+        );
+    }
+
+    #[test]
+    fn overlap_warnings_are_labeled_by_scope() {
+        record_club_event_overlap_warning("create");
+        record_club_event_overlap_warning("rsvp");
+
+        assert!(
+            CLUB_EVENT_OVERLAP_WARNINGS_TOTAL
+                .with_label_values(&["create"])
+                .get() >= 1
+        );
+        assert!(
+            CLUB_EVENT_OVERLAP_WARNINGS_TOTAL
+                .with_label_values(&["rsvp"])
+                .get() >= 1
+        );
+    }
+
+    #[test]
+    fn activity_summary_filtered_counts_accumulate_and_ignore_zero() {
+        record_club_activity_summary("generated");
+        record_club_activity_summary_filtered("blocked", 2);
+        record_club_activity_summary_filtered("blocked", 0);
+
+        assert!(
+            CLUB_ACTIVITY_SUMMARY_TOTAL
+                .with_label_values(&["generated"])
+                .get() >= 1
+        );
+        assert_eq!(
+            CLUB_ACTIVITY_SUMMARY_FILTERED_TOTAL
+                .with_label_values(&["blocked"])
+                .get(),
+            2
+        );
+    }
+
+    #[test]
+    fn announcement_and_appeal_outcomes_are_labeled_by_action_and_stage() {
+        record_club_announcement("publish", "ok");
+        record_club_announcement("acknowledge", "duplicate");
+        record_club_membership_appeal("submit", "ok");
+        record_club_membership_appeal("review", "reviewer_not_independent");
+
+        assert!(
+            CLUB_ANNOUNCEMENT_TOTAL
+                .with_label_values(&["publish", "ok"])
+                .get() >= 1
+        );
+        assert!(
+            CLUB_ANNOUNCEMENT_TOTAL
+                .with_label_values(&["acknowledge", "duplicate"])
+                .get() >= 1
+        );
+        assert!(
+            CLUB_MEMBERSHIP_APPEAL_TOTAL
+                .with_label_values(&["submit", "ok"])
+                .get() >= 1
+        );
+        assert!(
+            CLUB_MEMBERSHIP_APPEAL_TOTAL
+                .with_label_values(&["review", "reviewer_not_independent"])
                 .get() >= 1
         );
     }

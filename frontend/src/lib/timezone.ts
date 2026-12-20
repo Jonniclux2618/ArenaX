@@ -241,3 +241,221 @@ export function listSupportedTimeZones(): string[] {
     "Australia/Sydney",
   ];
 }
+
+/**
+ * Club event timezone contract (mirrors backend `Event.timeZone`).
+ *
+ * - Every club event MUST carry an explicit IANA timezone. The backend rejects
+ *   missing/invalid values with a 422; the frontend validates before submit so
+ *   the user gets an inline, actionable error instead of a round-trip failure.
+ * - Rendering precedence for an event instant is:
+ *     explicit event timezone > viewer profile preference > browser > UTC.
+ *   This matches `resolveEventTimeZone` and the backend serialization contract.
+ */
+export const EVENT_TIMEZONE_REQUIRED_MESSAGE =
+  "Select a valid IANA timezone (for example, America/New_York) for this event.";
+
+export interface EventTimezoneValidation {
+  valid: boolean;
+  /** Normalized IANA timezone when valid, otherwise null. */
+  timeZone: string | null;
+  /** Actionable message for inline form display when invalid. */
+  error: string | null;
+}
+
+/**
+ * Validate an event timezone value for creation/update forms.
+ * Trims input and requires a real IANA zone (never silently defaults to UTC).
+ */
+export function validateEventTimeZone(value: unknown): EventTimezoneValidation {
+  if (typeof value !== "string" || !value.trim()) {
+    return { valid: false, timeZone: null, error: EVENT_TIMEZONE_REQUIRED_MESSAGE };
+  }
+  const tz = value.trim();
+  if (!isValidIanaTimeZone(tz)) {
+    return { valid: false, timeZone: null, error: EVENT_TIMEZONE_REQUIRED_MESSAGE };
+  }
+  return { valid: true, timeZone: tz, error: null };
+}
+
+/**
+ * Resolve the timezone used to render a club event.
+ * Unlike `resolveEventTimeZone`, this always prefers the event's explicit
+ * timezone when present and reports the source for diagnostics/UI badges.
+ */
+export function resolveClubEventTimeZone(opts: {
+  eventTimeZone?: string | null;
+  preference?: TimezonePreference | null;
+  fallback?: string;
+}): { timeZone: string; source: FormattedEventInstant["source"] } {
+  const fallback = isValidIanaTimeZone(opts.fallback) ? opts.fallback!.trim() : "UTC";
+  if (isValidIanaTimeZone(opts.eventTimeZone)) {
+    return { timeZone: opts.eventTimeZone!.trim(), source: "event" };
+  }
+  const pref = opts.preference ?? readTimezonePreference();
+  if (pref?.mode === "profile" && isValidIanaTimeZone(pref.timeZone)) {
+    return { timeZone: pref.timeZone!.trim(), source: "profile" };
+  }
+  const browser = getBrowserTimeZone(fallback);
+  return { timeZone: browser, source: browser === fallback ? "fallback" : "browser" };
+}
+
+export interface ClubEventTimeRange {
+  start: string | Date | number;
+  end: string | Date | number;
+  /** Explicit IANA timezone the event was created in. */
+  timeZone: string;
+}
+
+export interface FormattedClubEventRange {
+  start: FormattedEventInstant;
+  end: FormattedEventInstant;
+  timeZone: string;
+  source: FormattedEventInstant["source"];
+  /** Human-readable single-line range, e.g. "Mar 5, 2026, 06:00 PM – 08:00 PM EST". */
+  text: string;
+  /** True when start/end are invalid or end is not after start. */
+  invalid: boolean;
+  /** Actionable message when `invalid` is true. */
+  error: string | null;
+}
+
+/**
+ * Render a club event's start/end in the event's explicit timezone.
+ * The event timezone is authoritative for display; viewer preference is only
+ * used as a fallback when the event payload is missing a valid timezone.
+ */
+export function formatClubEventRange(
+  range: ClubEventTimeRange,
+  opts: {
+    locale?: string;
+    preference?: TimezonePreference | null;
+    includeTimeZoneName?: boolean;
+  } = {},
+): FormattedClubEventRange {
+  const locale = opts.locale || "en-US";
+  const includeTz = opts.includeTimeZoneName ?? true;
+  const resolved = resolveClubEventTimeZone({
+    eventTimeZone: range.timeZone,
+    preference: opts.preference,
+  });
+  const startDate = new Date(range.start);
+  const endDate = new Date(range.end);
+  const start = formatEventInstant({
+    date: startDate,
+    locale,
+    eventTimeZone: resolved.timeZone,
+    preference: opts.preference,
+    includeTimeZoneName: includeTz,
+    mode: "datetime",
+  });
+  const end = formatEventInstant({
+    date: endDate,
+    locale,
+    eventTimeZone: resolved.timeZone,
+    preference: opts.preference,
+    includeTimeZoneName: includeTz,
+    mode: "time",
+  });
+  const startValid = !Number.isNaN(startDate.getTime());
+  const endValid = !Number.isNaN(endDate.getTime());
+  let invalid = false;
+  let error: string | null = null;
+  if (!startValid || !endValid) {
+    invalid = true;
+    error = "Event start or end time is invalid.";
+  } else if (endDate.getTime() <= startDate.getTime()) {
+    invalid = true;
+    error = "Event end time must be after the start time.";
+  }
+  const text = invalid ? (error as string) : `${start.text} – ${end.text}`;
+  return {
+    start,
+    end,
+    timeZone: resolved.timeZone,
+    source: resolved.source,
+    text,
+    invalid,
+    error,
+  };
+}
+
+export interface EventOverlapWarning {
+  /** Identifier of the conflicting event (existing reservation or sibling event). */
+  eventId: string;
+  title?: string;
+  start: string;
+  end: string;
+  timeZone?: string | null;
+  /** Human-readable description of the overlap window. */
+  message: string;
+}
+
+export interface OverlapWarningDisplay {
+  /** True when at least one overlap warning is present. */
+  hasWarnings: boolean;
+  /** Number of conflicting events. */
+  count: number;
+  /** Short banner headline for the event form/detail view. */
+  headline: string;
+  /** Per-conflict lines rendered in the warning list. */
+  items: Array<{ eventId: string; text: string }>;
+  /**
+   * Always true: overlap warnings are advisory only. Existing reservations are
+   * never silently modified; the host must explicitly confirm.
+   */
+  advisoryOnly: true;
+}
+
+/**
+ * Build display-ready overlap warnings for a club event.
+ * Warnings are advisory: they never mutate or cancel existing reservations.
+ */
+export function buildOverlapWarningDisplay(
+  warnings: EventOverlapWarning[] | null | undefined,
+  opts: { locale?: string; preference?: TimezonePreference | null; eventTimeZone?: string | null } = {},
+): OverlapWarningDisplay {
+  const list = Array.isArray(warnings) ? warnings : [];
+  const locale = opts.locale || "en-US";
+  const items = list.map((w) => {
+    const tz = isValidIanaTimeZone(w.timeZone)
+      ? w.timeZone!.trim()
+      : resolveClubEventTimeZone({ eventTimeZone: opts.eventTimeZone, preference: opts.preference }).timeZone;
+    const start = formatEventInstant({
+      date: w.start,
+      locale,
+      eventTimeZone: tz,
+      preference: opts.preference,
+      includeTimeZoneName: false,
+      mode: "datetime",
+    });
+    const end = formatEventInstant({
+      date: w.end,
+      locale,
+      eventTimeZone: tz,
+      preference: opts.preference,
+      includeTimeZoneName: false,
+      mode: "time",
+    });
+    const label = w.title?.trim() || w.eventId;
+    const windowText =
+      start.iso && end.iso ? `${start.text} – ${end.text}` : w.message || "Overlapping time window";
+    return {
+      eventId: w.eventId,
+      text: `${label}: ${windowText}`,
+    };
+  });
+  const count = items.length;
+  return {
+    hasWarnings: count > 0,
+    count,
+    headline:
+      count === 0
+        ? "No overlapping events"
+        : count === 1
+          ? "1 overlapping event — existing reservations are unchanged"
+          : `${count} overlapping events — existing reservations are unchanged`,
+    items,
+    advisoryOnly: true,
+  };
+}

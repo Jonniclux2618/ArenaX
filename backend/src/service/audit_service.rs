@@ -86,6 +86,28 @@ pub enum AuditAction {
     /// expired session, revoked session, or an action outside the session's
     /// scope. Recorded so a rejection leaves evidence, not just a 403.
     OperatorRequestRejected,
+    /// A club-hosted event was created, updated, cancelled or had its
+    /// capacity/timezone semantics changed (Issue #360).
+    ClubEventChanged,
+    /// A member's RSVP for a club event changed state (Issue #360).
+    ClubEventRsvpChanged,
+    /// A privacy-scoped club activity summary was requested or generated
+    /// (Issue #361).
+    ClubActivitySummaryAccessed,
+    /// A club announcement was published, expired or had its delivery
+    /// settings changed (Issue #362).
+    ClubAnnouncementPublished,
+    /// Delivery of a club announcement to a member was recorded
+    /// (Issue #362).
+    ClubAnnouncementDelivered,
+    /// A member acknowledged a club announcement (Issue #362).
+    ClubAnnouncementAcknowledged,
+    /// A club membership application was denied (Issue #363).
+    ClubMembershipDenied,
+    /// A member filed an appeal against a membership denial (Issue #363).
+    ClubMembershipAppealFiled,
+    /// A reviewer recorded a decision on a membership appeal (Issue #363).
+    ClubMembershipAppealReviewed,
 }
 
 impl AuditAction {
@@ -103,6 +125,190 @@ impl AuditAction {
             Self::AdminConfigChange => "admin_config_change",
             Self::DataModification => "data_modification",
             Self::OperatorRequestRejected => "operator_request_rejected",
+            Self::ClubEventChanged => "club_event_changed",
+            Self::ClubEventRsvpChanged => "club_event_rsvp_changed",
+            Self::ClubActivitySummaryAccessed => "club_activity_summary_accessed",
+            Self::ClubAnnouncementPublished => "club_announcement_published",
+            Self::ClubAnnouncementDelivered => "club_announcement_delivered",
+            Self::ClubAnnouncementAcknowledged => "club_announcement_acknowledged",
+            Self::ClubMembershipDenied => "club_membership_denied",
+            Self::ClubMembershipAppealFiled => "club_membership_appeal_filed",
+            Self::ClubMembershipAppealReviewed => "club_membership_appeal_reviewed",
+        }
+    }
+
+    /// The declared schema for this action: which fields must be present,
+    /// which are pseudonymized before storage, which are refused outright,
+    /// and how long the record is kept.
+    ///
+    /// Every action has an entry so a new action cannot be added without
+    /// stating its data-handling policy.
+    pub fn schema(self) -> AuditEventSchema {
+        match self {
+            Self::AdminView => AuditEventSchema {
+                action: self,
+                required_fields: vec!["target_user_id"],
+                pseudonymized_fields: vec![],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Security,
+            },
+            Self::AdminExport => AuditEventSchema {
+                action: self,
+                required_fields: vec!["target_user_id", "export_format"],
+                pseudonymized_fields: vec!["email", "ip_address"],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Compliance,
+            },
+            Self::AdminGrant | Self::AdminRevoke => AuditEventSchema {
+                action: self,
+                required_fields: vec!["target_user_id", "role"],
+                pseudonymized_fields: vec![],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Security,
+            },
+            Self::AdminBan | Self::AdminUnban => AuditEventSchema {
+                action: self,
+                required_fields: vec!["target_user_id"],
+                pseudonymized_fields: vec![],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Security,
+            },
+            Self::AdminImpersonate => AuditEventSchema {
+                action: self,
+                required_fields: vec!["target_user_id"],
+                pseudonymized_fields: vec!["ip_address"],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Security,
+            },
+            Self::AdminOverride => AuditEventSchema {
+                action: self,
+                required_fields: vec!["resource_id", "reason"],
+                pseudonymized_fields: vec![],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Compliance,
+            },
+            Self::AdminConfigChange => AuditEventSchema {
+                action: self,
+                required_fields: vec!["setting"],
+                pseudonymized_fields: vec![],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Security,
+            },
+            Self::DataModification => AuditEventSchema {
+                action: self,
+                required_fields: vec!["resource_id"],
+                pseudonymized_fields: vec![],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Operational,
+            },
+            Self::OperatorRequestRejected => AuditEventSchema {
+                action: self,
+                required_fields: vec!["purpose", "attempted_action", "rejection_reason"],
+                pseudonymized_fields: vec!["ip_address"],
+                prohibited_fields: vec![
+                    "password",
+                    "password_hash",
+                    "access_token",
+                    "signing_key",
+                    "private_key",
+                ],
+                retention_class: AuditRetentionClass::Security,
+            },
+            // Issue #360 — club event lifecycle and RSVP transitions.
+            Self::ClubEventChanged => AuditEventSchema {
+                action: self,
+                required_fields: vec!["club_id", "event_id", "transition"],
+                pseudonymized_fields: vec!["ip_address"],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Operational,
+            },
+            Self::ClubEventRsvpChanged => AuditEventSchema {
+                action: self,
+                required_fields: vec!["club_id", "event_id", "rsvp_state"],
+                pseudonymized_fields: vec!["member_id", "ip_address"],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Operational,
+            },
+            // Issue #361 — activity summaries are aggregate reads; the
+            // viewer is pseudonymized so the record proves access without
+            // becoming a per-member browsing history.
+            Self::ClubActivitySummaryAccessed => AuditEventSchema {
+                action: self,
+                required_fields: vec!["club_id", "window_start", "window_end"],
+                pseudonymized_fields: vec!["viewer_id", "ip_address"],
+                prohibited_fields: vec![
+                    "password",
+                    "password_hash",
+                    "access_token",
+                    "member_ids",
+                    "hidden_member_ids",
+                ],
+                retention_class: AuditRetentionClass::Operational,
+            },
+            // Issue #362 — announcements and their delivery/acknowledgement.
+            Self::ClubAnnouncementPublished => AuditEventSchema {
+                action: self,
+                required_fields: vec!["club_id", "announcement_id", "transition"],
+                pseudonymized_fields: vec!["ip_address"],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Operational,
+            },
+            Self::ClubAnnouncementDelivered => AuditEventSchema {
+                action: self,
+                required_fields: vec!["club_id", "announcement_id", "recipient_id"],
+                pseudonymized_fields: vec!["recipient_id"],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Operational,
+            },
+            Self::ClubAnnouncementAcknowledged => AuditEventSchema {
+                action: self,
+                required_fields: vec!["club_id", "announcement_id", "member_id"],
+                pseudonymized_fields: vec!["member_id", "ip_address"],
+                prohibited_fields: vec!["password", "password_hash", "access_token"],
+                retention_class: AuditRetentionClass::Operational,
+            },
+            // Issue #363 — membership denial and appeal review. The appeal
+            // body and reviewer notes are free text that may contain
+            // personal data, so they are prohibited from the trail.
+            Self::ClubMembershipDenied => AuditEventSchema {
+                action: self,
+                required_fields: vec!["club_id", "application_id", "reason_code"],
+                pseudonymized_fields: vec!["applicant_id", "ip_address"],
+                prohibited_fields: vec![
+                    "password",
+                    "password_hash",
+                    "access_token",
+                    "appeal_body",
+                    "reviewer_notes",
+                ],
+                retention_class: AuditRetentionClass::Compliance,
+            },
+            Self::ClubMembershipAppealFiled => AuditEventSchema {
+                action: self,
+                required_fields: vec!["club_id", "application_id", "appeal_id"],
+                pseudonymized_fields: vec!["applicant_id", "ip_address"],
+                prohibited_fields: vec![
+                    "password",
+                    "password_hash",
+                    "access_token",
+                    "appeal_body",
+                    "reviewer_notes",
+                ],
+                retention_class: AuditRetentionClass::Compliance,
+            },
+            Self::ClubMembershipAppealReviewed => AuditEventSchema {
+                action: self,
+                required_fields: vec!["club_id", "appeal_id", "decision"],
+                pseudonymized_fields: vec!["reviewer_id", "applicant_id", "ip_address"],
+                prohibited_fields: vec![
+                    "password",
+                    "password_hash",
+                    "access_token",
+                    "appeal_body",
+                    "reviewer_notes",
+                ],
+                retention_class: AuditRetentionClass::Compliance,
+            },
         }
     }
 }
@@ -845,6 +1051,15 @@ mod tests {
             AuditAction::AdminConfigChange,
             AuditAction::DataModification,
             AuditAction::OperatorRequestRejected,
+            AuditAction::ClubEventChanged,
+            AuditAction::ClubEventRsvpChanged,
+            AuditAction::ClubActivitySummaryAccessed,
+            AuditAction::ClubAnnouncementPublished,
+            AuditAction::ClubAnnouncementDelivered,
+            AuditAction::ClubAnnouncementAcknowledged,
+            AuditAction::ClubMembershipDenied,
+            AuditAction::ClubMembershipAppealFiled,
+            AuditAction::ClubMembershipAppealReviewed,
         ];
 
         for action in actions {
@@ -852,6 +1067,100 @@ mod tests {
             // INSERT, which is the worst moment to find out.
             assert!(action.as_str().len() <= 50);
             assert!(!action.as_str().is_empty());
+        }
+    }
+
+    #[test]
+    fn every_action_declares_a_schema_that_matches_itself() {
+        let actions = [
+            AuditAction::AdminView,
+            AuditAction::AdminExport,
+            AuditAction::AdminGrant,
+            AuditAction::AdminRevoke,
+            AuditAction::AdminBan,
+            AuditAction::AdminUnban,
+            AuditAction::AdminImpersonate,
+            AuditAction::AdminOverride,
+            AuditAction::AdminConfigChange,
+            AuditAction::DataModification,
+            AuditAction::OperatorRequestRejected,
+            AuditAction::ClubEventChanged,
+            AuditAction::ClubEventRsvpChanged,
+            AuditAction::ClubActivitySummaryAccessed,
+            AuditAction::ClubAnnouncementPublished,
+            AuditAction::ClubAnnouncementDelivered,
+            AuditAction::ClubAnnouncementAcknowledged,
+            AuditAction::ClubMembershipDenied,
+            AuditAction::ClubMembershipAppealFiled,
+            AuditAction::ClubMembershipAppealReviewed,
+        ];
+
+        for action in actions {
+            let schema = action.schema();
+            assert_eq!(schema.action, action);
+            assert!(!schema.required_fields.is_empty());
+            // A field cannot be both required and prohibited: the schema
+            // would reject every payload that satisfied it.
+            for field in &schema.required_fields {
+                assert!(
+                    !schema.prohibited_fields.contains(field),
+                    "{} requires and prohibits '{field}'",
+                    action.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn club_event_schema_redacts_and_rejects_prohibited_fields() {
+        let schema = AuditAction::ClubEventRsvpChanged.schema();
+
+        let payload = serde_json::json!({
+            "club_id": Uuid::new_v4(),
+            "event_id": Uuid::new_v4(),
+            "rsvp_state": "going",
+            "member_id": "member-123",
+            "ip_address": "203.0.113.7",
+        });
+        schema.validate(&payload).expect("valid payload");
+
+        let redacted = schema.redact(&payload);
+        let member = redacted["member_id"].as_str().expect("member_id");
+        assert!(member.starts_with("sha256:"));
+        assert_ne!(member, "member-123");
+        assert!(redacted["ip_address"].as_str().unwrap().starts_with("sha256:"));
+
+        let with_secret = serde_json::json!({
+            "club_id": Uuid::new_v4(),
+            "event_id": Uuid::new_v4(),
+            "rsvp_state": "going",
+            "access_token": "test-api-key",
+        });
+        assert!(schema.validate(&with_secret).is_err());
+    }
+
+    #[test]
+    fn activity_summary_schema_forbids_member_lists() {
+        let schema = AuditAction::ClubActivitySummaryAccessed.schema();
+        let payload = serde_json::json!({
+            "club_id": Uuid::new_v4(),
+            "window_start": "2025-01-01T00:00:00Z",
+            "window_end": "2025-01-08T00:00:00Z",
+            "member_ids": [Uuid::new_v4()],
+        });
+        assert!(schema.validate(&payload).is_err());
+    }
+
+    #[test]
+    fn appeal_schemas_forbid_free_text_evidence() {
+        for action in [
+            AuditAction::ClubMembershipDenied,
+            AuditAction::ClubMembershipAppealFiled,
+            AuditAction::ClubMembershipAppealReviewed,
+        ] {
+            let schema = action.schema();
+            assert!(schema.prohibited_fields.contains(&"appeal_body"));
+            assert!(schema.prohibited_fields.contains(&"reviewer_notes"));
         }
     }
 

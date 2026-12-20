@@ -3,6 +3,7 @@ pub mod achievement;
 pub mod analytics;
 pub mod api_key;
 pub mod batch;
+pub mod club;
 pub mod dispute;
 pub mod experiment;
 pub mod idempotency;
@@ -25,6 +26,24 @@ pub mod wallet;
 pub use achievement::*;
 pub use analytics::{
     AnalyticsEvent, AnalyticsEventRejection, IdentityLink, MetricCatalogEntry, QueryBudget,
+};
+// Explicit list (not `club::*`): the club module exposes several request/response
+// DTOs whose names would collide with other modules' glob exports (e.g.
+// `CreateClubRequest` vs. tournament requests), so we re-export the club
+// contract surface explicitly.
+pub use club::{
+    AcknowledgeAnnouncementRequest, AnnouncementAcknowledgement, AnnouncementDelivery,
+    AnnouncementDeliveryStatus, AnnouncementListResponse, AnnouncementStatus,
+    AppealEvidenceScope, AppealStatus, AssignAppealReviewerRequest, CancelRsvpRequest,
+    ClubActivitySummary, ClubAnnouncement, ClubEvent, ClubEventListResponse,
+    ClubEventOverlapWarning, ClubEventResponse, ClubEventStatus, ClubEventVisibility,
+    CreateAnnouncementRequest, CreateClubEventRequest, CreateMembershipAppealRequest,
+    CreateMembershipDenialRequest, DecideMembershipAppealRequest, DecideMembershipDenialRequest,
+    EventRsvp, EventRsvpResponse, EventRsvpStatus, ListClubEventsQuery, ListRsvpsQuery,
+    MembershipAppeal, MembershipAppealDetail, MembershipAppealListResponse, MembershipDenial,
+    MembershipDenialListResponse, NotificationPreference, NotificationPreferenceUpdate,
+    RsvpEventRequest, UpdateAnnouncementRequest, UpdateClubEventRequest,
+    UpdateNotificationPreferenceRequest,
 };
 // Explicit list (not `dispute::*`): `TicketStatus`/`CreateTicketRequest` are
 // deliberately distinct names from match_models' `DisputeStatus`/

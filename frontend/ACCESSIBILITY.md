@@ -482,3 +482,14 @@ npm test
 | `a11yAnalytics` uses `sessionStorage` (not `localStorage`) | Accessibility usage is session-scoped; no long-term PII accumulation |
 | `.keyboard-user` class on `<body>` | Allows CSS-only focus ring enhancement without re-rendering the whole tree |
 | `aria-hidden="true"` on loading spinner SVG | Prevents screen readers from reading SVG path data; `sr-only` label provides the semantic equivalent |
+
+## Accessible live updates (#443)
+
+Match and tournament live updates are announced with proper live-region
+semantics through `LiveStatusAnnouncer` and the rate-aware
+`AccessibilityProvider.announce` API. Users control verbosity
+(`essential` | `standard` | `detailed`) from Profile Settings -> Live
+Announcements; noisy updates are batched per rate window, and urgent state
+changes (disputes, cancellations) are always announced assertively. See
+`docs/frontend-accessible-live-updates.md` for the contract, rollout, and
+verification notes.

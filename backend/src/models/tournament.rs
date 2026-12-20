@@ -584,6 +584,132 @@ pub struct TournamentParticipant {
     pub eliminated_at: Option<DateTime<Utc>>,
     pub final_rank: Option<i32>,
     pub prize_amount: Option<i64>,
-    pub prize_currency: Op
+    pub prize_currency: Option<String>,
+}
 
-/* … truncated 1930 chars — edit only what you need near the top … */
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BracketType {
+    SingleElimination,
+    DoubleElimination,
+    RoundRobin,
+    Swiss,
+}
+
+impl BracketType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BracketType::SingleElimination => "single_elimination",
+            BracketType::DoubleElimination => "double_elimination",
+            BracketType::RoundRobin => "round_robin",
+            BracketType::Swiss => "swiss",
+        }
+    }
+}
+
+impl std::fmt::Display for BracketType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Numeric participant lifecycle stored in `tournament_participants.status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ParticipantStatus {
+    Pending = 1,
+    Paid = 2,
+    Active = 3,
+    Eliminated = 4,
+    Withdrawn = 5,
+    Disqualified = 6,
+}
+
+impl From<i16> for ParticipantStatus {
+    fn from(value: i16) -> Self {
+        match value {
+            2 => ParticipantStatus::Paid,
+            3 => ParticipantStatus::Active,
+            4 => ParticipantStatus::Eliminated,
+            5 => ParticipantStatus::Withdrawn,
+            6 => ParticipantStatus::Disqualified,
+            _ => ParticipantStatus::Pending,
+        }
+    }
+}
+
+impl From<ParticipantStatus> for i16 {
+    fn from(status: ParticipantStatus) -> Self {
+        status as i16
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrizePool {
+    pub amount: i64,
+    pub currency: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundType {
+    Winners,
+    Losers,
+    GrandFinal,
+    Group,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct TournamentRound {
+    pub id: Uuid,
+    pub tournament_id: Uuid,
+    pub round_number: i32,
+    pub round_type: RoundType,
+    pub status: RoundStatus,
+    pub starts_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct TournamentMatch {
+    pub id: Uuid,
+    pub tournament_id: Uuid,
+    pub round_id: Uuid,
+    pub match_number: i32,
+    pub player1_id: Option<Uuid>,
+    pub player2_id: Option<Uuid>,
+    pub winner_id: Option<Uuid>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TournamentStanding {
+    pub user_id: Uuid,
+    pub username: String,
+    pub rank: i32,
+    pub points: i64,
+    pub matches_played: i32,
+    pub matches_won: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TournamentListResponse {
+    pub tournaments: Vec<TournamentResponse>,
+    pub total: i64,
+    pub page: i32,
+    pub limit: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct JoinTournamentRequest {
+    #[validate(length(min = 3, max = 255))]
+    pub team_name: Option<String>,
+    #[validate(length(min = 1))]
+    pub roster: Vec<Uuid>,
+}

@@ -250,12 +250,18 @@ async fn main() -> io::Result<()> {
     {
         let retention_service =
             crate::service::analytics_governance::AnalyticsGovernanceService::new(db_pool.clone());
+        let tier_service =
+            crate::service::analytics_retention_tiers::AnalyticsRetentionTierService::new(db_pool.clone());
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
             loop {
                 interval.tick().await;
                 if let Err(error) = retention_service.run_due_purges().await {
                     tracing::error!(%error, "Scheduled analytics retention sweep failed");
+                }
+                // #441: tier-aware purges with automated completion proofs.
+                if let Err(error) = tier_service.run_due_tier_purges().await {
+                    tracing::error!(%error, "Scheduled tiered analytics retention sweep failed");
                 }
             }
         });

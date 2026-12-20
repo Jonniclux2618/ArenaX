@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use chrono::Utc;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use chrono::{Duration, Utc};
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::types::Json;
@@ -11,8 +13,9 @@ use crate::api_error::ApiError;
 use crate::db::DbPool;
 use crate::models::{
     CreateTournamentRequest, CreateTournamentTemplateRequest,
-    CreateTournamentTemplateVersionRequest, PublishTournamentTemplateRequest, TournamentTemplate,
-    TournamentTemplatePublication, TournamentTemplateVersion,
+    CreateTournamentTemplateVersionRequest, OfflineMatchResult, OfflineMatchResultPayload,
+    OfflineMatchResultReconciliation, OfflineMatchResultRequest, PublishTournamentTemplateRequest,
+    TournamentTemplate, TournamentTemplatePublication, TournamentTemplateVersion,
 };
 use crate::service::tournament_service::TournamentService;
 
@@ -35,6 +38,32 @@ struct TemplateVersionRow {
     immutable_hash: String,
     changed_fields: Json<Vec<String>>,
     created_at: chrono::DateTime<Utc>,
+}
+
+#[derive(Debug, FromRow)]
+struct OfflineResultRow {
+    id: Uuid,
+    result_id: Uuid,
+    tournament_id: Uuid,
+    match_id: Uuid,
+    payload_json: Json<OfflineMatchResultPayload>,
+    public_key: String,
+    signature: String,
+    status: String,
+    conflict_reason: Option<String>,
+    reconciled_at: Option<chrono::DateTime<Utc>>,
+    created_at: chrono::DateTime<Utc>,
+    updated_at: chrono::DateTime<Utc>,
+}
+
+#[derive(Debug, FromRow)]
+struct TournamentMatchResultRow {
+    status: String,
+    player1_id: Option<Uuid>,
+    player2_id: Option<Uuid>,
+    winner_id: Option<Uuid>,
+    player1_score: Option<i32>,
+    player2_score: Option<i32>,
 }
 
 pub struct TournamentOperationsService {
@@ -343,6 +372,331 @@ impl TournamentOperationsService {
         Ok(rows.into_iter().map(template_version_from_row).collect())
     }
 
+    pub async fn queue_offline_result(
+        &self,
+        actor_id: Uuid,
+        is_admin: bool,
+        tournament_id: Uuid,
+        request: OfflineMatchResultRequest,
+    ) -> Result<OfflineMatchResult, ApiError> {
+        if request.payload.tournament_id != tournament_id {
+            return Err(ApiError::bad_request(
+                "Offline result tournament does not match route tournament",
+            ));
+        }
+
+        let now = Utc::now();
+        if request.payload.captured_at > now {
+            return Err(ApiError::bad_request(
+                "Offline result captured_at cannot be in the future",
+            ));
+        }
+        if request.payload.captured_at < now - Duration::days(30) {
+            return Err(ApiError::bad_request(
+                "Offline result is stale; capture a fresh signed result",
+            ));
+        }
+
+        self.ensure_tournament_manager(actor_id, is_admin, tournament_id)
+            .await?;
+        verify_result_signature(&request)?;
+
+        let match_tournament_id = sqlx::query_scalar::<_, Option<Uuid>>(
+            "SELECT tournament_id FROM tournament_matches WHERE id = $1",
+        )
+        .bind(request.payload.match_id)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(ApiError::database_error)?
+        .flatten()
+        .ok_or_else(|| ApiError::not_found("Tournament match not found"))?;
+
+        if match_tournament_id != tournament_id {
+            return Err(ApiError::bad_request(
+                "Offline result match does not belong to this tournament",
+            ));
+        }
+
+        let mut tx = self
+            .db_pool
+            .begin()
+            .await
+            .map_err(ApiError::database_error)?;
+        let result_id = Uuid::new_v4();
+        let inserted = sqlx::query(
+            r#"INSERT INTO offline_match_results
+               (id, result_id, tournament_id, match_id, payload_json, public_key,
+                signature, status, created_at, updated_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', NOW(), NOW())
+               ON CONFLICT (result_id) DO NOTHING"#,
+        )
+        .bind(result_id)
+        .bind(request.payload.result_id)
+        .bind(tournament_id)
+        .bind(request.payload.match_id)
+        .bind(Json(request.payload.clone()))
+        .bind(&request.public_key)
+        .bind(&request.signature)
+        .execute(&mut *tx)
+        .await
+        .map_err(ApiError::database_error)?
+        .rows_affected();
+
+        let row = sqlx::query_as::<_, OfflineResultRow>(
+            r#"SELECT id, result_id, tournament_id, match_id, payload_json,
+                      public_key, signature, status, conflict_reason,
+                      reconciled_at, created_at, updated_at
+               FROM offline_match_results
+               WHERE result_id = $1"#,
+        )
+        .bind(request.payload.result_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::database_error)?
+        .ok_or_else(|| ApiError::not_found("Offline result not found"))?;
+
+        let existing = offline_result_from_row(row);
+        if existing.payload != request.payload
+            || existing.public_key != request.public_key
+            || existing.signature != request.signature
+        {
+            return Err(ApiError::conflict(
+                "The same offline result id was already used with a different payload",
+            ));
+        }
+
+        if inserted > 0 {
+            self.audit_in_tx(
+                &mut tx,
+                actor_id,
+                "offline_result_queued",
+                "offline_match_result",
+                existing.id,
+                serde_json::json!({
+                    "result_id": existing.result_id,
+                    "tournament_id": tournament_id,
+                    "match_id": existing.match_id,
+                }),
+            )
+            .await?;
+        }
+
+        tx.commit().await.map_err(ApiError::database_error)?;
+
+        Ok(existing)
+    }
+
+    pub async fn reconcile_offline_result(
+        &self,
+        actor_id: Uuid,
+        is_admin: bool,
+        tournament_id: Uuid,
+        result_id: Uuid,
+    ) -> Result<OfflineMatchResultReconciliation, ApiError> {
+        self.ensure_tournament_manager(actor_id, is_admin, tournament_id)
+            .await?;
+
+        let mut tx = self
+            .db_pool
+            .begin()
+            .await
+            .map_err(ApiError::database_error)?;
+        let offline = sqlx::query_as::<_, OfflineResultRow>(
+            r#"SELECT id, result_id, tournament_id, match_id, payload_json,
+                      public_key, signature, status, conflict_reason,
+                      reconciled_at, created_at, updated_at
+               FROM offline_match_results
+               WHERE result_id = $1 AND tournament_id = $2
+               FOR UPDATE"#,
+        )
+        .bind(result_id)
+        .bind(tournament_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::database_error)?
+        .ok_or_else(|| ApiError::not_found("Offline result not found"))?;
+
+        let match_row = sqlx::query_as::<_, TournamentMatchResultRow>(
+            r#"SELECT status, player1_id, player2_id, winner_id,
+                      player1_score, player2_score
+               FROM tournament_matches
+               WHERE id = $1 AND tournament_id = $2
+               FOR UPDATE"#,
+        )
+        .bind(offline.match_id)
+        .bind(tournament_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::database_error)?
+        .ok_or_else(|| ApiError::not_found("Tournament match not found"))?;
+
+        let payload = offline.payload_json.0;
+        let online_status = match_row.status.clone();
+        let report = if offline.status == "reconciled" {
+            OfflineMatchResultReconciliation {
+                status: "already_reconciled".to_string(),
+                result_id,
+                match_id: offline.match_id,
+                online_status,
+                conflict_reason: None,
+            }
+        } else if offline.status == "conflict" {
+            OfflineMatchResultReconciliation {
+                status: "conflict".to_string(),
+                result_id,
+                match_id: offline.match_id,
+                online_status,
+                conflict_reason: offline.conflict_reason,
+            }
+        } else if online_status == "completed" {
+            let matches_online = match_row.winner_id == payload.winner_id
+                && match_row.player1_score == Some(payload.player1_score)
+                && match_row.player2_score == Some(payload.player2_score);
+            if matches_online {
+                mark_offline_reconciled(&mut tx, offline.id).await?;
+                self.audit_in_tx(
+                    &mut tx,
+                    actor_id,
+                    "offline_result_reconciled",
+                    "offline_match_result",
+                    offline.id,
+                    serde_json::json!({
+                        "result_id": result_id,
+                        "match_id": offline.match_id,
+                        "outcome": "already_matches",
+                    }),
+                )
+                .await?;
+                OfflineMatchResultReconciliation {
+                    status: "reconciled".to_string(),
+                    result_id,
+                    match_id: offline.match_id,
+                    online_status,
+                    conflict_reason: None,
+                }
+            } else {
+                let reason = "Online completed result conflicts with the signed local result";
+                mark_offline_conflict(&mut tx, offline.id, reason).await?;
+                self.audit_in_tx(
+                    &mut tx,
+                    actor_id,
+                    "offline_result_conflict",
+                    "offline_match_result",
+                    offline.id,
+                    serde_json::json!({
+                        "result_id": result_id,
+                        "match_id": offline.match_id,
+                        "reason": reason,
+                    }),
+                )
+                .await?;
+                OfflineMatchResultReconciliation {
+                    status: "conflict".to_string(),
+                    result_id,
+                    match_id: offline.match_id,
+                    online_status,
+                    conflict_reason: Some(reason.to_string()),
+                }
+            }
+        } else if matches!(
+            online_status.as_str(),
+            "pending" | "scheduled" | "in_progress"
+        ) {
+            let winner_is_participant = payload.winner_id.is_none()
+                || payload.winner_id == match_row.player1_id
+                || payload.winner_id == match_row.player2_id;
+            if !winner_is_participant {
+                let reason = "Signed winner is not a participant in the online match";
+                mark_offline_conflict(&mut tx, offline.id, reason).await?;
+                self.audit_in_tx(
+                    &mut tx,
+                    actor_id,
+                    "offline_result_conflict",
+                    "offline_match_result",
+                    offline.id,
+                    serde_json::json!({
+                        "result_id": result_id,
+                        "match_id": offline.match_id,
+                        "reason": reason,
+                    }),
+                )
+                .await?;
+                OfflineMatchResultReconciliation {
+                    status: "conflict".to_string(),
+                    result_id,
+                    match_id: offline.match_id,
+                    online_status,
+                    conflict_reason: Some(reason.to_string()),
+                }
+            } else {
+                sqlx::query(
+                    r#"UPDATE tournament_matches
+                       SET winner_id = $1, player1_score = $2, player2_score = $3,
+                           status = 'completed', completed_at = $4, updated_at = NOW()
+                       WHERE id = $5 AND tournament_id = $6"#,
+                )
+                .bind(payload.winner_id)
+                .bind(payload.player1_score)
+                .bind(payload.player2_score)
+                .bind(payload.captured_at)
+                .bind(offline.match_id)
+                .bind(tournament_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(ApiError::database_error)?;
+
+                mark_offline_reconciled(&mut tx, offline.id).await?;
+                self.audit_in_tx(
+                    &mut tx,
+                    actor_id,
+                    "offline_result_reconciled",
+                    "offline_match_result",
+                    offline.id,
+                    serde_json::json!({
+                        "result_id": result_id,
+                        "match_id": offline.match_id,
+                        "outcome": "applied",
+                    }),
+                )
+                .await?;
+                OfflineMatchResultReconciliation {
+                    status: "reconciled".to_string(),
+                    result_id,
+                    match_id: offline.match_id,
+                    online_status,
+                    conflict_reason: None,
+                }
+            }
+        } else {
+            let reason =
+                format!("Online match status '{online_status}' cannot accept an offline result");
+            mark_offline_conflict(&mut tx, offline.id, &reason).await?;
+            self.audit_in_tx(
+                &mut tx,
+                actor_id,
+                "offline_result_conflict",
+                "offline_match_result",
+                offline.id,
+                serde_json::json!({
+                    "result_id": result_id,
+                    "match_id": offline.match_id,
+                    "reason": reason,
+                }),
+            )
+            .await?;
+            OfflineMatchResultReconciliation {
+                status: "conflict".to_string(),
+                result_id,
+                match_id: offline.match_id,
+                online_status,
+                conflict_reason: Some(reason),
+            }
+        };
+
+        tx.commit().await.map_err(ApiError::database_error)?;
+        Ok(report)
+    }
+
     async fn get_template(&self, template_id: Uuid) -> Result<TournamentTemplate, ApiError> {
         let row = sqlx::query_as::<_, TemplateRow>(
             r#"SELECT id, owner_id, name, current_version, created_at, updated_at
@@ -404,6 +758,34 @@ impl TournamentOperationsService {
     ) -> Result<(), ApiError> {
         if !is_admin && actor_id != template.owner_id {
             return Err(ApiError::forbidden("Template belongs to another organizer"));
+        }
+        Ok(())
+    }
+
+    async fn ensure_tournament_manager(
+        &self,
+        actor_id: Uuid,
+        is_admin: bool,
+        tournament_id: Uuid,
+    ) -> Result<(), ApiError> {
+        if is_admin {
+            return Ok(());
+        }
+
+        let owner_id = sqlx::query_scalar::<_, Option<Uuid>>(
+            "SELECT created_by FROM tournaments WHERE id = $1",
+        )
+        .bind(tournament_id)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(ApiError::database_error)?
+        .flatten()
+        .ok_or_else(|| ApiError::not_found("Tournament not found"))?;
+
+        if owner_id != actor_id {
+            return Err(ApiError::forbidden(
+                "Tournament belongs to another organizer",
+            ));
         }
         Ok(())
     }
@@ -485,6 +867,82 @@ fn template_version_from_row(row: TemplateVersionRow) -> TournamentTemplateVersi
     }
 }
 
+fn offline_result_from_row(row: OfflineResultRow) -> OfflineMatchResult {
+    OfflineMatchResult {
+        id: row.id,
+        result_id: row.result_id,
+        tournament_id: row.tournament_id,
+        match_id: row.match_id,
+        payload: row.payload_json.0,
+        public_key: row.public_key,
+        signature: row.signature,
+        status: row.status,
+        conflict_reason: row.conflict_reason,
+        reconciled_at: row.reconciled_at,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    }
+}
+
+fn verify_result_signature(request: &OfflineMatchResultRequest) -> Result<(), ApiError> {
+    let payload = serde_json::to_vec(&request.payload)
+        .map_err(|error| ApiError::internal_error(error.to_string()))?;
+    let public_key_bytes = STANDARD
+        .decode(&request.public_key)
+        .map_err(|_| ApiError::bad_request("Invalid base64 public key"))?;
+    let public_key_array: [u8; 32] = public_key_bytes
+        .try_into()
+        .map_err(|_| ApiError::bad_request("Ed25519 public key must be 32 bytes"))?;
+    let signature_bytes = STANDARD
+        .decode(&request.signature)
+        .map_err(|_| ApiError::bad_request("Invalid base64 signature"))?;
+    let signature_array: [u8; 64] = signature_bytes
+        .try_into()
+        .map_err(|_| ApiError::bad_request("Ed25519 signature must be 64 bytes"))?;
+
+    let verifying_key = VerifyingKey::from_bytes(&public_key_array)
+        .map_err(|_| ApiError::bad_request("Invalid Ed25519 public key"))?;
+    let signature = Signature::from_bytes(&signature_array);
+    verifying_key
+        .verify_strict(&payload, &signature)
+        .map_err(|_| ApiError::bad_request("Offline result signature is invalid"))?;
+    Ok(())
+}
+
+async fn mark_offline_reconciled(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    offline_id: Uuid,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        r#"UPDATE offline_match_results
+               SET status = 'reconciled', reconciled_at = NOW(), updated_at = NOW()
+               WHERE id = $1"#,
+    )
+    .bind(offline_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(ApiError::database_error)?;
+    Ok(())
+}
+
+async fn mark_offline_conflict(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    offline_id: Uuid,
+    reason: &str,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        r#"UPDATE offline_match_results
+               SET status = 'conflict', conflict_reason = $1, updated_at = NOW()
+               WHERE id = $2"#,
+    )
+    .bind(reason)
+    .bind(offline_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(ApiError::database_error)?;
+    Ok(())
+}
+
 fn hash_json(value: &Value) -> Result<String, ApiError> {
     let bytes =
         serde_json::to_vec(value).map_err(|error| ApiError::internal_error(error.to_string()))?;
@@ -542,4 +1000,45 @@ fn ensure_changes_reviewed(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use ed25519_dalek::{Signer, SigningKey};
+    use rand::rngs::OsRng;
+
+    use super::*;
+
+    fn signed_request() -> OfflineMatchResultRequest {
+        let payload = OfflineMatchResultPayload {
+            result_id: Uuid::new_v4(),
+            tournament_id: Uuid::new_v4(),
+            match_id: Uuid::new_v4(),
+            winner_id: Some(Uuid::new_v4()),
+            player1_score: 3,
+            player2_score: 1,
+            captured_at: Utc::now(),
+        };
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let payload_bytes = serde_json::to_vec(&payload).expect("payload serializes");
+        let signature = signing_key.sign(&payload_bytes);
+        OfflineMatchResultRequest {
+            payload,
+            public_key: STANDARD.encode(signing_key.verifying_key().to_bytes()),
+            signature: STANDARD.encode(signature.to_bytes()),
+        }
+    }
+
+    #[test]
+    fn verifies_signed_offline_result() {
+        let request = signed_request();
+        assert!(verify_result_signature(&request).is_ok());
+    }
+
+    #[test]
+    fn rejects_tampered_offline_result() {
+        let mut request = signed_request();
+        request.payload.player1_score += 1;
+        assert!(verify_result_signature(&request).is_err());
+    }
 }

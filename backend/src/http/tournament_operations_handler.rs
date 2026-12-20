@@ -7,7 +7,7 @@ use crate::api_error::ApiError;
 use crate::auth::middleware::ClaimsExt;
 use crate::models::{
     CreateTournamentTemplateRequest, CreateTournamentTemplateVersionRequest,
-    PublishTournamentTemplateRequest,
+    OfflineMatchResultRequest, PublishTournamentTemplateRequest,
 };
 use crate::service::tournament_operations_service::TournamentOperationsService;
 
@@ -74,6 +74,35 @@ pub async fn list_template_versions(
     Ok(HttpResponse::Ok().json(versions))
 }
 
+pub async fn queue_offline_result(
+    svc: web::Data<Arc<TournamentOperationsService>>,
+    req: HttpRequest,
+    path: web::Path<Uuid>,
+    body: web::Json<OfflineMatchResultRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let (actor_id, is_admin) = require_organizer(&req)?;
+    let result = svc
+        .queue_offline_result(actor_id, is_admin, path.into_inner(), body.into_inner())
+        .await?;
+    Ok(HttpResponse::Accepted().json(result))
+}
+
+pub async fn reconcile_offline_result(
+    svc: web::Data<Arc<TournamentOperationsService>>,
+    req: HttpRequest,
+    path: web::Path<(Uuid, Uuid)>,
+) -> Result<HttpResponse, ApiError> {
+    let (actor_id, is_admin) = require_organizer(&req)?;
+    let (tournament_id, result_id) = path.into_inner();
+    let report = svc
+        .reconcile_offline_result(actor_id, is_admin, tournament_id, result_id)
+        .await?;
+    if report.status == "conflict" {
+        return Ok(HttpResponse::Conflict().json(report));
+    }
+    Ok(HttpResponse::Ok().json(report))
+}
+
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/tournaments")
@@ -86,6 +115,14 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
                 "/templates/{id}/versions",
                 web::get().to(list_template_versions),
             )
-            .route("/templates/{id}/publish", web::post().to(publish_template)),
+            .route("/templates/{id}/publish", web::post().to(publish_template))
+            .route(
+                "/{id}/offline-results",
+                web::post().to(queue_offline_result),
+            )
+            .route(
+                "/{id}/offline-results/{result_id}/reconcile",
+                web::post().to(reconcile_offline_result),
+            ),
     );
 }

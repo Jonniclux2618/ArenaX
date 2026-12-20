@@ -944,6 +944,14 @@
       "owner": "rust-backend",
       "type": "canonical"
     },
+    "POST /api/tournaments/{id}/offline-results": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/tournaments/{id}/offline-results/{result_id}/reconcile": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
     "POST /api/tournaments/templates": {
       "owner": "rust-backend",
       "type": "canonical"

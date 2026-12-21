@@ -155,3 +155,8 @@ Game integrations (adapters and game builds) are governed by an explicit compati
 
 - New minimum compatible versions roll out in stages: announce, warn, then enforce. Enforcement is reversible by lowering the minimum compatible version while the warning window is still open.
 - Focused automated tests cover the normal path plus boundary (exactly at minimum/maximum), stale-version, disabled-integration, and repeated-request cases, asserting both persisted state and externally observable responses.
+
+## Handsoff notes
+
+<!-- handsoff-issue-338 -->
+- #338: Create an operator dashboard for game integration failures

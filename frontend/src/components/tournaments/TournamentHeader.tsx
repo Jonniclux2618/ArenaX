@@ -5,13 +5,23 @@ import Image from "next/image";
 import { Tournament, TournamentStatus } from "@/types/tournament";
 import { getTournamentBannerUrl } from "@/lib/tournamentImageSizes";
 import { Card } from "@/components/ui/Card";
-import { Trophy, Users, Calendar, Zap, Circle, CheckCircle2, XCircle, PlayCircle, Lock } from "lucide-react";
+import { Trophy, Users, Calendar, Zap, Circle, CheckCircle2, XCircle, PlayCircle, Lock, WifiOff } from "lucide-react";
 import { TournamentShareButton } from "@/components/tournaments/TournamentShareButton";
 import { EventTime } from "@/components/common/EventTime";
+import { LiveStatusAnnouncer } from "@/components/common/LiveStatusAnnouncer";
+import { describeDataFreshness } from "@/lib/bandwidth";
+import { statusTransitionMessage, urgentStatusMessage } from "@/lib/liveAnnouncements";
 
 interface TournamentHeaderProps {
   tournament: Tournament;
   bannerSizes: string;
+  /**
+   * Epoch ms of the last authoritative tournament sync (#442). When provided,
+   * the header discloses stale status data instead of showing silent cache.
+   */
+  lastSyncedAt?: number | null;
+  /** Bounded refresh mode used for stale-data thresholds (#442). */
+  bandwidthMode?: "standard" | "low";
 }
 
 const statusConfig: Record<
@@ -26,7 +36,7 @@ const statusConfig: Record<
   cancelled: { label: "Cancelled", color: "text-red-800 dark:text-red-200", bgColor: "bg-destructive/10 dark:bg-destructive/20", Icon: XCircle, shapeClass: "rounded-md border border-current" },
 };
 
-export function TournamentHeader({ tournament, bannerSizes }: TournamentHeaderProps) {
+export function TournamentHeader({ tournament, bannerSizes, lastSyncedAt = null, bandwidthMode = "standard" }: TournamentHeaderProps) {
   const status = statusConfig[tournament.status];
   const startDate = new Date(tournament.startTime);
   const participantPercentage = Math.round(
@@ -36,8 +46,36 @@ export function TournamentHeader({ tournament, bannerSizes }: TournamentHeaderPr
 
   const safeStart = !Number.isNaN(startDate.getTime());
 
+  // #442: bounded staleness disclosure for tournament status data.
+  const tournamentFreshness = describeDataFreshness(
+    "tournament_status",
+    lastSyncedAt,
+    bandwidthMode,
+  );
+
   return (
     <Card className="border-0 shadow-none p-0 overflow-hidden">
+      {/* #443: rate-aware live announcements for tournament transitions. */}
+      <LiveStatusAnnouncer
+        domain="tournament"
+        politeMessage={statusTransitionMessage("tournament", tournament.status)}
+        assertiveMessage={
+          tournament.status === "cancelled"
+            ? urgentStatusMessage("tournament", tournament.status)
+            : undefined
+        }
+        stale={tournamentFreshness.isStale ? tournamentFreshness : null}
+      />
+      {tournamentFreshness.isStale ? (
+        <div
+          role="status"
+          data-testid="tournament-stale-notice"
+          className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          <WifiOff className="h-4 w-4" aria-hidden="true" />
+          <span>{tournamentFreshness.label}</span>
+        </div>
+      ) : null}
       <div className="relative h-44 w-full md:h-56 bg-muted">
         <Image
           src={getTournamentBannerUrl(tournament.id)}

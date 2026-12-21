@@ -34,6 +34,12 @@ export interface UseMatchWebSocketOptions {
    * occurs or on reconnect before opening a new socket (#34).
    */
   onRenewAuth?: () => Promise<string | boolean | null>;
+  /**
+   * Heartbeat cadence in ms (#442). Defaults to the standard interval;
+   * low-bandwidth mode passes a longer, still-bounded cadence so live match
+   * updates keep flowing while trimming keepalive traffic.
+   */
+  heartbeatIntervalMs?: number;
 }
 
 export interface UseMatchWebSocketReturn {
@@ -92,6 +98,7 @@ export function useMatchWebSocket({
   enabled = true,
   onResync,
   onRenewAuth,
+  heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS,
 }: UseMatchWebSocketOptions): UseMatchWebSocketReturn {
   const queryClient = useQueryClient();
 
@@ -214,8 +221,8 @@ export function useMatchWebSocket({
           // Send error
         }
       }
-    }, HEARTBEAT_INTERVAL_MS);
-  }, []);
+    }, heartbeatIntervalMs);
+  }, [heartbeatIntervalMs]);
 
   const stopHeartbeat = useCallback(() => {
     if (heartbeatTimerRef.current) {

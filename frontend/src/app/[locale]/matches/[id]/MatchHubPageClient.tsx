@@ -11,6 +11,10 @@ import {
   useMatchWebSocket,
 } from "@/hooks/useMatchWebSocket";
 import { useMatch } from "@/hooks/useMatches";
+import { useBandwidthPreference } from "@/hooks/useBandwidthPreference";
+import { resolveHeartbeatIntervalMs, resolveRefreshIntervalMs, describeDataFreshness } from "@/lib/bandwidth";
+import { LiveStatusAnnouncer } from "@/components/common/LiveStatusAnnouncer";
+import { statusTransitionMessage, urgentStatusMessage } from "@/lib/liveAnnouncements";
 import {
   DynamicMatchDetailView,
   DynamicSpectatorMode,
@@ -55,7 +59,12 @@ function MatchHubPageContent() {
   // regardless of participant/status detection below.
   const forceSpectate = searchParams?.get("spectate") === "true";
 
-  const { data: matchData, isLoading, isError, refetch } = useMatch(matchId);
+  const { mode: bandwidthMode } = useBandwidthPreference();
+  const { data: matchData, isLoading, isError, refetch, dataUpdatedAt } = useMatch(matchId, {
+    // #442: bounded status refresh keeps core match state flowing in
+    // low-bandwidth mode (and whenever the live socket is unavailable).
+    refetchIntervalMs: resolveRefreshIntervalMs("match_status", bandwidthMode),
+  });
 
   // Handle both possible data shapes
   const match = matchData as (MatchHubDetails | null);
@@ -83,7 +92,11 @@ function MatchHubPageContent() {
   useEffect(() => {
     if (match) {
       const statusText = match.status.replace("_", " ");
-      setStatusAnnouncement(`Match status changed to ${statusText}`);
+      setStatusAnnouncement(statusTransitionMessage("match", match.status));
+      // #443: urgent transitions are announced assertively at every rate.
+      if (match.status === "disputed" || match.status === "cancelled") {
+        setAlertAnnouncement(urgentStatusMessage("match", match.status));
+      }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [match?.status]);
@@ -92,7 +105,17 @@ function MatchHubPageContent() {
     useMatchWebSocket({
       matchId,
       enabled: match?.status === "in_progress" || match?.status === "disputed",
+      // #442: slower but still-bounded heartbeat in low-bandwidth mode.
+      heartbeatIntervalMs: resolveHeartbeatIntervalMs(bandwidthMode),
     });
+
+  // #442: stale-data disclosure. The hub always tells users when the match
+  // view may be out of date instead of silently showing cached state.
+  const matchFreshness = describeDataFreshness(
+    "match_status",
+    lastSyncedAt ?? dataUpdatedAt ?? null,
+    bandwidthMode,
+  );
 
   const expectedOpponentReport = useMemo(() => {
     if (!match?.reports.length) {
@@ -332,12 +355,22 @@ function MatchHubPageContent() {
 
   return (
     <div className="min-h-screen bg-[linear-gradient(180deg,_rgba(248,250,252,1),_rgba(241,245,249,1))] px-4 py-8 pb-28 sm:pb-12">
-      <div aria-live="polite" aria-atomic="true" className="sr-only">
-        {statusAnnouncement}
-      </div>
-      <div aria-live="assertive" aria-atomic="true" className="sr-only">
-        {alertAnnouncement}
-      </div>
+      <LiveStatusAnnouncer
+        domain="match"
+        politeMessage={statusAnnouncement}
+        assertiveMessage={alertAnnouncement}
+        stale={matchFreshness}
+      />
+      {matchFreshness.isStale ? (
+        <div
+          role="status"
+          data-testid="match-stale-notice"
+          className="mx-auto mb-4 flex max-w-7xl items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          <WifiOff className="h-4 w-4" aria-hidden="true" />
+          <span>{matchFreshness.label}</span>
+        </div>
+      ) : null}
       <div className="mx-auto max-w-7xl">
         <div className="mb-6">
           <Button

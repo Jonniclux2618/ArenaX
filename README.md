@@ -168,3 +168,6 @@ Keep changes surgical and inside the scope of the assigned issue. Do not install
 
 <!-- handsoff-issue-371 -->
 - #371: Create a player progression ledger for earned unlocks
+
+<!-- handsoff-issue-335 -->
+- #335: Isolate provider callback processing by game and tenant

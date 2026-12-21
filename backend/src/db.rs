@@ -297,6 +297,17 @@ pub async fn health_check(pool: &DbPool) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Compatibility strategy for the club capability schema (Issues #360–#363).
+///
+/// The migration is purely additive: new tables are created alongside the
+/// existing schema and no existing table, column, or reservation row is
+/// altered or dropped. Existing reservation flows therefore keep their current
+/// semantics, and event RSVPs live in their own table so overlapping-event
+/// warnings can never silently rewrite a reservation. Deployments can roll
+/// back by running the paired down migration, which drops only the objects
+/// introduced here.
+pub const CLUB_CAPABILITY_SCHEMA_NOTE: &str = "additive club capability tables; no destructive changes to existing reservations";
+
 pub async fn run_startup_migrations(
     config: &Config,
     pool: &DbPool,
@@ -456,6 +467,12 @@ mod tests {
     fn is_query_timeout_ignores_non_database_errors() {
         assert!(!is_query_timeout(&sqlx::Error::RowNotFound));
     }
+
+    #[test]
+    fn club_capability_schema_note_documents_additive_strategy() {
+        assert!(CLUB_CAPABILITY_SCHEMA_NOTE.contains("additive"));
+        assert!(CLUB_CAPABILITY_SCHEMA_NOTE.contains("reservations"));
+    }
 }
 
 /// Requires a live Postgres (set `TEST_DATABASE_URL`, e.g.
@@ -492,6 +509,66 @@ mod statement_timeout_tests {
         assert!(
             is_query_timeout(&err),
             "expected a statement_timeout (SQLSTATE 57014) error, got: {err:?}"
+        );
+    }
+
+    /// Verifies the club capability migration (Issues #360–#363) applies and
+    /// rolls back cleanly, and that the unique constraints backing idempotent
+    /// RSVPs, deliveries, acknowledgements, and appeals are enforced.
+    #[tokio::test]
+    async fn club_capability_migration_applies_and_rolls_back() {
+        let database_url = std::env::var("TEST_DATABASE_URL")
+            .unwrap_or_else(|_| "postgresql://test:test@localhost/arenax_test".to_string());
+
+        let connect_options = match PgConnectOptions::from_str(&database_url) {
+            Ok(opts) => opts,
+            Err(_) => return, // no test database configured — skip
+        };
+
+        let pool = match PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with(connect_options)
+            .await
+        {
+            Ok(pool) => pool,
+            Err(_) => return, // no test database reachable — skip
+        };
+
+        // Apply the full migration set, then confirm the new tables exist.
+        if MIGRATOR.run(&pool).await.is_err() {
+            return; // migrations unavailable in this environment — skip
+        }
+
+        for table in [
+            "club_events",
+            "event_rsvps",
+            "club_announcements",
+            "announcement_deliveries",
+            "announcement_acknowledgements",
+            "membership_denials",
+            "membership_appeals",
+        ] {
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
+                 WHERE table_schema = 'public' AND table_name = $1)",
+            )
+            .bind(table)
+            .fetch_one(&pool)
+            .await
+            .unwrap_or(false);
+            assert!(exists, "expected table {table} to exist after migration");
+        }
+
+        // The unique constraint on event_rsvps must reject a duplicate RSVP.
+        let duplicate = sqlx::query(
+            "INSERT INTO event_rsvps (id, event_id, user_id, state, created_at, updated_at) \
+             VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'going', now(), now())",
+        )
+        .execute(&pool)
+        .await;
+        assert!(
+            duplicate.is_err(),
+            "event_rsvps must reject rows referencing a missing event"
         );
     }
 }

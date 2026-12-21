@@ -10,6 +10,7 @@ pub mod api_key_service;
 pub mod audit_service;
 pub mod auth_service;
 pub mod batch_service;
+pub mod club_service;
 pub mod dispute_service;
 pub mod email_service;
 pub mod evidence_download;
@@ -48,6 +49,13 @@ pub use achievement_service::AchievementService;
 pub use analytics_retention_tiers::AnalyticsRetentionTierService;
 pub use analytics_synthetic_data::AnalyticsSyntheticDataService;
 pub use audit_service::{AuditAction, AuditEntryInput, AuditFilter, AuditService};
+pub use club_service::{
+    ActivitySummary, Announcement, AnnouncementAck, AnnouncementDelivery, AnnouncementDraft,
+    AnnouncementPreference, AppealDecision, AppealRecord, AppealStatus, ClubActivityService,
+    ClubAnnouncementService, ClubAppealService, ClubError, ClubEvent, ClubEventService,
+    ClubMembershipService, EventOverlapWarning, EventRsvp, EventStatus, MembershipAppeal,
+    MembershipDecision, MembershipDenial, RsvpStatus, TimezoneSpec,
+};
 pub use dispute_service::DisputeService;
 pub use feature_flags::FeatureFlagService;
 pub use governance_service::{

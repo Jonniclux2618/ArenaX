@@ -535,6 +535,10 @@ async fn main() -> io::Result<()> {
                             .route("/{category}/stats", web::get().to(crate::http::leaderboard_handler::get_leaderboard_stats))
                         ),
                     )
+                    // Club endpoints — events/calendars (#360), announcements (#362),
+                    // membership appeals (#363). The club handler declares its own
+                    // `/api/clubs/...` scope, so it is registered at the app level
+                    // below (nesting it here would produce `/api/api/clubs/...`).
             // Registered at the app level, not inside the `/api` scope above:
             // both modules declare their own `/api/...` scope, so nesting them
             // would produce `/api/api/...`.
@@ -547,6 +551,8 @@ async fn main() -> io::Result<()> {
             .configure(crate::http::cache_handler::configure)
             // Audit log endpoints — Issue #863 / #1066
             .configure(crate::http::audit_handler::configure)
+            // Club events, announcements, and membership appeals — #360 / #362 / #363
+            .configure(crate::http::club_handler::configure)
             .configure(crate::realtime::user_ws::configure_ws_route)
     })
     .bind((config.server.host.clone(), config.server.port))?

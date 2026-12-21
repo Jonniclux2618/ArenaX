@@ -2,6 +2,7 @@
 pub mod achievement;
 pub mod api_key;
 pub mod batch;
+pub mod club;
 pub mod dispute;
 pub mod idempotency;
 pub mod leaderboard;

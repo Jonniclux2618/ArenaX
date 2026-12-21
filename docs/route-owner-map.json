@@ -1,5 +1,57 @@
 {
   "owners": {
+    "DELETE /api/v1/v1/clubs/:clubId/applications/me": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "DELETE /api/v1/v1/clubs/:clubId/members/me": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/v1/clubs": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/v1/clubs/:clubId/applications": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/v1/clubs/:clubId/membership/me": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/v1/clubs/review-queue": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "GET /api/v1/v1/clubs/:slug": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "PATCH /api/v1/v1/clubs/:clubId/applications/:applicationId": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "PATCH /api/v1/v1/clubs/:clubId/lifecycle": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "PATCH /api/v1/v1/clubs/:clubId/members/:memberId/role": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/v1/clubs": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/v1/clubs/:clubId/applications": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
+    "POST /api/v1/v1/clubs/:clubId/transfer": {
+      "owner": "typescript-server",
+      "type": "canonical"
+    },
     "DELETE /api/admin/ip-list": {
       "owner": "rust-backend",
       "type": "canonical"

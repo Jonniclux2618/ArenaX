@@ -502,6 +502,29 @@ class ApiClient {
     });
   }
 
+  /**
+   * POST /api/tournaments/{id}/preview-changes
+   *
+   * Dry-run diff between the published tournament snapshot and a proposed edit.
+   * Returns a before/after diff for schedule, rules, and capacity, the count
+   * of registered players, and whether the organizer must confirm before the
+   * change is applied.
+   *
+   * Performs no mutation — safe to call repeatedly.
+   */
+  async previewTournamentChanges(
+    id: string,
+    request: import("../types/tournament").TournamentChangePreviewRequest,
+  ): Promise<import("../types/tournament").TournamentChangePreview> {
+    return this.request<import("../types/tournament").TournamentChangePreview>(
+      `/tournaments/${id}/preview-changes`,
+      {
+        method: "POST",
+        body: JSON.stringify(request),
+      },
+    );
+  }
+
   // ── Matches ──────────────────────────────────────────────────────────────────
 
   async getMatches(params?: MatchFilters): Promise<Match[]> {

@@ -19,12 +19,23 @@ import {
   CheckCircle,
   AlertTriangle,
   ArrowLeft,
-  Globe
+  Gauge,
+  Globe,
+  Volume2
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { PrivacySettings, PrivacySetting } from '@/types/profile';
 import { useTimezonePreference } from '@/hooks/useTimezonePreference';
 import { listSupportedTimeZones, timeZoneLabel } from '@/lib/timezone';
+import { useBandwidthPreference } from '@/hooks/useBandwidthPreference';
+import { BANDWIDTH_MODE_OPTIONS } from '@/lib/bandwidth';
+import {
+  ANNOUNCEMENT_RATE_OPTIONS,
+  LIVE_ANNOUNCEMENT_EVENT,
+  normalizeAnnouncementRate,
+  readAnnouncementPreference,
+  writeAnnouncementPreference,
+} from '@/lib/liveAnnouncements';
 
 const DEFAULT_PRIVACY: PrivacySettings = {
   stats: 'everyone',
@@ -154,6 +165,7 @@ export default function ProfileSettingsPage() {
   const { user } = useAuth();
   const router = useRouter();
   const { preference, browserTimeZone, setProfileTimeZone, useBrowserTimeZone } = useTimezonePreference();
+  const { preference: bandwidthPreference, mode: bandwidthMode, setBandwidthMode } = useBandwidthPreference();
   const [tzMode, setTzMode] = useState<'browser' | 'profile'>('browser');
   const [profileTz, setProfileTz] = useState('UTC');
   const timeZones = React.useMemo(() => {
@@ -294,6 +306,70 @@ export default function ProfileSettingsPage() {
             </select>
             <p className="mt-2 text-xs text-muted-foreground">Times are shown with an explicit timezone label to avoid DST ambiguity.</p>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* Bandwidth Mode */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Gauge className="h-5 w-5" />
+            Bandwidth Mode
+          </CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Low-bandwidth mode slows nonessential polling and media while match and tournament status
+            keep updating with bounded refresh and explicit out-of-date notices. Security checks such
+            as sign-in, wallet, disputes, and score submissions are never reduced.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            {BANDWIDTH_MODE_OPTIONS.map((option) => (
+              <label
+                key={option.value}
+                className={cn(
+                  'flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors hover:bg-muted/50',
+                  (bandwidthPreference?.mode ?? 'auto') === option.value
+                    ? 'border-primary bg-primary/5'
+                    : 'border-border'
+                )}
+              >
+                <input
+                  type="radio"
+                  name="bandwidth-mode"
+                  value={option.value}
+                  checked={(bandwidthPreference?.mode ?? 'auto') === option.value}
+                  onChange={() => setBandwidthMode(option.value)}
+                  className="mt-1"
+                  aria-label={`Bandwidth mode: ${option.label}`}
+                />
+                <div>
+                  <div className="text-sm font-medium">{option.label}</div>
+                  <div className="text-xs text-muted-foreground">{option.description}</div>
+                </div>
+              </label>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground" data-testid="bandwidth-effective-mode">
+            Effective mode: {bandwidthMode === 'low' ? 'Low bandwidth' : 'Standard'}
+          </p>
+        </CardContent>
+      </Card>
+
+      {/* Live Announcements */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Volume2 className="h-5 w-5" />
+            Live Announcements
+          </CardTitle>
+          <p className="text-sm text-muted-foreground">
+            Control how often screen readers announce match and tournament updates. Noisy updates are
+            batched, and urgent changes are always announced no matter which rate you choose.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <LiveAnnouncementRateCard />
         </CardContent>
       </Card>
 
@@ -460,6 +536,54 @@ export default function ProfileSettingsPage() {
           Reset to Defaults
         </Button>
       </div>
+    </div>
+  );
+}
+
+function LiveAnnouncementRateCard() {
+  const [rate, setRate] = React.useState<string>('standard');
+
+  React.useEffect(() => {
+    setRate(readAnnouncementPreference()?.rate ?? 'standard');
+  }, []);
+
+  React.useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ rate?: string } | null>).detail;
+      setRate(normalizeAnnouncementRate(detail?.rate));
+    };
+    window.addEventListener(LIVE_ANNOUNCEMENT_EVENT, handler as EventListener);
+    return () => window.removeEventListener(LIVE_ANNOUNCEMENT_EVENT, handler as EventListener);
+  }, []);
+
+  return (
+    <div className="grid gap-3 sm:grid-cols-3" data-testid="announcement-rate-options">
+      {ANNOUNCEMENT_RATE_OPTIONS.map((option) => (
+        <label
+          key={option.value}
+          className={cn(
+            'flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors hover:bg-muted/50',
+            rate === option.value ? 'border-primary bg-primary/5' : 'border-border'
+          )}
+        >
+          <input
+            type="radio"
+            name="announcement-rate"
+            value={option.value}
+            checked={rate === option.value}
+            onChange={() => {
+              writeAnnouncementPreference(option.value);
+              setRate(option.value);
+            }}
+            className="mt-1"
+            aria-label={`Announcements: ${option.label}`}
+          />
+          <div>
+            <div className="text-sm font-medium">{option.label}</div>
+            <div className="text-xs text-muted-foreground">{option.description}</div>
+          </div>
+        </label>
+      ))}
     </div>
   );
 }

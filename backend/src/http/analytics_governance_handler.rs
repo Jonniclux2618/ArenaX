@@ -5,6 +5,12 @@ use crate::{
         AnalyticsGovernanceService, DatasetContractInput, QualityEventInput, QualityThresholdInput,
         RetentionExceptionInput,
     },
+    service::analytics_retention_tiers::{
+        AnalyticsRetentionTierService, RetentionTierInput, TieredPurgeRequest,
+    },
+    service::analytics_synthetic_data::{
+        AnalyticsSyntheticDataService, SyntheticDatasetInput,
+    },
 };
 use actix_web::{web, HttpRequest, HttpResponse};
 use serde::Deserialize;
@@ -33,6 +39,23 @@ pub struct RetentionPurgeRequest {
 #[derive(Debug, Deserialize)]
 pub struct ReviewExceptionRequest {
     pub approve: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyntheticGenerateRequest {
+    pub dataset_name: String,
+    pub seed: i64,
+    pub record_count: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PurgeProofQuery {
+    pub dataset_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyntheticRunQuery {
+    pub dataset_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -216,6 +239,130 @@ pub async fn list_retention_runs(
     admin_id(&request)?;
     let service = AnalyticsGovernanceService::new(db.get_ref().clone());
     Ok(HttpResponse::Ok().json(service.list_retention_runs().await?))
+}
+
+// #440 governed synthetic datasets for analytics development
+pub async fn put_synthetic_dataset(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<SyntheticDatasetInput>,
+) -> Result<HttpResponse, ApiError> {
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    service
+        .register_dataset(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn list_synthetic_datasets(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    Ok(HttpResponse::Ok().json(service.list_datasets().await?))
+}
+
+pub async fn generate_synthetic_dataset(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<SyntheticGenerateRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    let result = service
+        .generate(
+            &body.dataset_name,
+            body.seed,
+            body.record_count,
+            admin_id(&request)?,
+        )
+        .await?;
+    let status = if result.reused {
+        actix_web::http::StatusCode::OK
+    } else {
+        actix_web::http::StatusCode::CREATED
+    };
+    Ok(HttpResponse::build(status).json(result))
+}
+
+pub async fn list_synthetic_runs(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<SyntheticRunQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    Ok(HttpResponse::Ok().json(
+        service
+            .list_runs(query.dataset_name.as_deref())
+            .await?,
+    ))
+}
+
+pub async fn purge_synthetic_dataset(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    path: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    let deleted = service.purge_dataset(&path.into_inner()).await?;
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "deleted_records": deleted })))
+}
+
+// #441 retention tiers for raw, derived, and aggregate data
+pub async fn put_retention_tier(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<RetentionTierInput>,
+) -> Result<HttpResponse, ApiError> {
+    let service = AnalyticsRetentionTierService::new(db.get_ref().clone());
+    service
+        .upsert_tier_policy(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn list_retention_tiers(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsRetentionTierService::new(db.get_ref().clone());
+    Ok(HttpResponse::Ok().json(service.list_tier_policies().await?))
+}
+
+pub async fn run_tiered_purge(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<TieredPurgeRequest>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsRetentionTierService::new(db.get_ref().clone());
+    let results = service
+        .run_tiered_purge(&body.dataset_name, body.dry_run, body.batch_limit)
+        .await?;
+    let any_incomplete = results.iter().any(|result| result.status == "incomplete");
+    let status = if any_incomplete {
+        actix_web::http::StatusCode::CONFLICT
+    } else {
+        actix_web::http::StatusCode::OK
+    };
+    Ok(HttpResponse::build(status).json(results))
+}
+
+pub async fn list_purge_proofs(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<PurgeProofQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsRetentionTierService::new(db.get_ref().clone());
+    Ok(HttpResponse::Ok().json(
+        service
+            .list_purge_proofs(query.dataset_name.as_deref())
+            .await?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -476,6 +623,35 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
                 "/features/definitions/{id}/approve",
                 web::post().to(approve_feature_definition),
             )
-            .route("/features/compute", web::post().to(compute_feature)),
+            .route("/features/compute", web::post().to(compute_feature))
+            // #440 governed synthetic datasets for analytics development
+            .route(
+                "/synthetic/datasets",
+                web::get().to(list_synthetic_datasets),
+            )
+            .route(
+                "/synthetic/datasets",
+                web::put().to(put_synthetic_dataset),
+            )
+            .route(
+                "/synthetic/generate",
+                web::post().to(generate_synthetic_dataset),
+            )
+            .route("/synthetic/runs", web::get().to(list_synthetic_runs))
+            .route(
+                "/synthetic/datasets/{dataset_name}",
+                web::delete().to(purge_synthetic_dataset),
+            )
+            // #441 retention tiers with automated purge proofs
+            .route("/retention/tiers", web::get().to(list_retention_tiers))
+            .route("/retention/tiers", web::put().to(put_retention_tier))
+            .route(
+                "/retention/tiers/purge",
+                web::post().to(run_tiered_purge),
+            )
+            .route(
+                "/retention/proofs",
+                web::get().to(list_purge_proofs),
+            ),
     );
 }

@@ -12,6 +12,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ImageOff, Loader2, RefreshCw, Crop } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
+import { useBandwidthPreference } from "@/hooks/useBandwidthPreference";
+import { resolveImageDeliveryPolicy } from "@/lib/bandwidth";
 import { generateImageSizes } from "@/lib/imageLoader";
 
 /**
@@ -170,6 +172,12 @@ export function ProgressiveImage({
   ...imgProps
 }: ProgressiveImageProps) {
   const prefersReducedMotion = useReducedMotion();
+  // #442: low-bandwidth mode caps candidate widths, lowers quality, and skips
+  // the remote LQIP fetch entirely (a nonessential asset).
+  const bandwidthMode = useBandwidthPreference().mode;
+  const deliveryPolicy = resolveImageDeliveryPolicy(bandwidthMode);
+  const effectiveQuality = Math.min(quality, deliveryPolicy.quality);
+  const effectiveWidths = widths.filter((width) => width <= deliveryPolicy.maxWidth);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   // Start "in view" for priority images, or when IntersectionObserver is
@@ -189,22 +197,23 @@ export function ProgressiveImage({
 
   const activeRemote = isRemote(currentSrc);
 
-  // Derived LQIP: explicit prop wins, otherwise a tiny remote variant.
+  // Derived LQIP: explicit prop wins, otherwise a tiny remote variant —
+  // skipped in low-bandwidth mode to avoid the extra asset request (#442).
   const lqipSrc =
     lqip ??
-    (activeRemote && !broken
+    (activeRemote && !broken && deliveryPolicy.fetchLqip
       ? withParams(currentSrc, { w: LQIP_WIDTH, q: LQIP_QUALITY, format: "webp" })
       : undefined);
 
   const resolvedSizes = sizes ?? generateImageSizes();
   const webpSrcSet = activeRemote
-    ? buildSrcSet(currentSrc, widths, quality, "webp")
+    ? buildSrcSet(currentSrc, effectiveWidths, effectiveQuality, "webp")
     : undefined;
   const fallbackSrcSet = activeRemote
-    ? buildSrcSet(currentSrc, widths, quality, "auto")
+    ? buildSrcSet(currentSrc, effectiveWidths, effectiveQuality, "auto")
     : undefined;
   const fullSrc = activeRemote
-    ? withParams(currentSrc, { q: quality, format: "auto" })
+    ? withParams(currentSrc, { q: effectiveQuality, format: "auto" })
     : currentSrc;
 
   // Lazy-load: reveal the real <img> once the wrapper nears the viewport.
@@ -274,6 +283,7 @@ export function ProgressiveImage({
   return (
     <div
       ref={wrapperRef}
+      data-bandwidth={bandwidthMode}
       className={cn(
         "relative overflow-hidden bg-muted/40",
         wrapperClassName

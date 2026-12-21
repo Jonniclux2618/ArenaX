@@ -15,3 +15,7 @@ pub mod transaction;
 pub mod transaction_monitor;
 pub mod transaction_test;
 pub mod validators;
+
+// Shared OpenAPI contract module: published at the crate root for the
+// contract tests (`backend::openapi_spec`) and reused by the docs handler.
+pub use crate::http::openapi_spec;

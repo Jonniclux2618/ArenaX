@@ -31,6 +31,7 @@ pub mod analytics_governance_handler;
 pub mod recovery_handler;
 pub mod batch_handler;
 pub mod tournament_handler;
+pub mod tournament_operations_handler;
 pub mod users;
 pub mod wallet;
 pub mod gas_estimation_handler;

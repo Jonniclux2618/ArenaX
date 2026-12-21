@@ -44,6 +44,7 @@ use crate::realtime::ws_broadcaster::{WsAddressBook, WsBroadcaster};
 use crate::service::matchmaker::{MatchmakerService, MatchmakingConfig, EloEngine};
 use crate::service::soroban_service::{NetworkConfig, SorobanService};
 use crate::service::tournament_service::TournamentService;
+use crate::service::tournament_operations_service::TournamentOperationsService;
 use crate::telemetry::init_telemetry;
 
 #[tokio::main]
@@ -171,6 +172,10 @@ async fn main() -> io::Result<()> {
             config.stellar.admin_secret.clone(),
         ),
     );
+    let tournament_operations_service = Arc::new(TournamentOperationsService::new(
+        db_pool.clone(),
+        tournament_service.clone(),
+    ));
 
     // MatchAuthorityService — handles the on-chain match lifecycle FSM.
     // The protocol signer secret is the Stellar admin key; the match
@@ -340,6 +345,7 @@ async fn main() -> io::Result<()> {
             .app_data(web::Data::new(matchmaker_service.clone()))
             .app_data(web::Data::new(elo_engine.clone()))
             .app_data(web::Data::new(tournament_service.clone()))
+            .app_data(web::Data::new(tournament_operations_service.clone()))
             // Match authority service + protocol signer for on-chain match lifecycle
             .app_data(web::Data::new(batch_service.clone()))
             .app_data(web::Data::new(notification_service.clone()))
@@ -472,6 +478,7 @@ async fn main() -> io::Result<()> {
                     )
                     .configure(crate::http::analytics_governance_handler::configure_routes)
                     // Tournament endpoints — full lifecycle
+                    .configure(crate::http::tournament_operations_handler::configure_routes)
                     .configure(crate::http::tournament_handler::configure_routes)
                     // Match authority endpoints — on-chain match FSM
                     .configure(crate::http::match_authority_handler::configure_routes)

@@ -815,31 +815,12 @@ impl TournamentService {
         &self,
         request: &CreateTournamentRequest,
     ) -> Result<(), ApiError> {
-        if request.name.is_empty() {
-            return Err(ApiError::bad_request("Tournament name is required"));
+        let errors = TournamentRulePackValidator::validate_request(request);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::ValidationFailed(errors))
         }
-
-        if request.max_participants < 2 {
-            return Err(ApiError::bad_request(
-                "Tournament must have at least 2 participants",
-            ));
-        }
-
-        if request.entry_fee < 0 {
-            return Err(ApiError::bad_request("Entry fee cannot be negative"));
-        }
-
-        if request.start_time <= Utc::now() {
-            return Err(ApiError::bad_request("Start time must be in the future"));
-        }
-
-        if request.registration_deadline >= request.start_time {
-            return Err(ApiError::bad_request(
-                "Registration deadline must be before start time",
-            ));
-        }
-
-        Ok(())
     }
 
     async fn validate_tournament_join(

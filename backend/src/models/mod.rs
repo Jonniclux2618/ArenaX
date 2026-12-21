@@ -63,10 +63,12 @@ pub use stellar_transaction::{
     StellarTransactionStatus, StellarTransactionType,
 };
 pub use tournament::{
-    BracketType, CreateTournamentRequest, JoinTournamentRequest, ParticipantStatus, PrizePool,
-    RoundStatus, RoundType, Tournament, TournamentListResponse, TournamentMatch,
-    TournamentParticipant, TournamentResponse, TournamentRound, TournamentStanding,
-    TournamentStatus, TournamentType, TournamentVisibility, UpdateTournamentRequest,
+    BracketType, CreateTournamentRequest, FieldDiff, JoinTournamentRequest, ParticipantStatus,
+    PrizePool, RoundStatus, RoundType, Tournament, TournamentChangePreview,
+    TournamentChangePreviewRequest, TournamentListResponse, TournamentMatch,
+    TournamentMatchStatus, TournamentParticipant, TournamentResponse, TournamentRound,
+    TournamentStanding, TournamentStatus, TournamentType, TournamentVisibility,
+    UpdateTournamentRequest,
 };
 pub use tournament_finance::*;
 pub use user::*;

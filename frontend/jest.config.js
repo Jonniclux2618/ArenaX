@@ -63,7 +63,7 @@ module.exports = {
         "<rootDir>/node_modules/",
         "<rootDir>/e2e/",
         "<rootDir>/.next/",
-        "<rootDir>/src/**/*.ssr.test.{ts,tsx,js,jsx}",
+        ".*\\.ssr\\.test\\.(ts|tsx|js|jsx)$",
       ],
       moduleNameMapper: {
         "^@/(.*)$": "<rootDir>/src/$1",

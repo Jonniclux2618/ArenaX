@@ -164,7 +164,10 @@ pub static FEATURE_JOURNEY_DURATION_SECONDS: Lazy<HistogramVec> = Lazy::new(|| {
 
 pub static PROFILE_CACHE_REQUESTS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
     let counter = IntCounterVec::new(
-        Opts::new("profile_cache_requests_total", "Profile cache reads by outcome"),
+        Opts::new(
+            "profile_cache_requests_total",
+            "Profile cache reads by outcome",
+        ),
         &["outcome"],
     )
     .expect("metric can be created");
@@ -352,9 +355,7 @@ pub static ANALYTICS_DASHBOARD_QUERY_DURATION_SECONDS: Lazy<HistogramVec> = Lazy
             "analytics_dashboard_query_duration_seconds",
             "Analytics dashboard query latency in seconds, labeled by query name",
         )
-        .buckets(vec![
-            0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 30.0,
-        ]),
+        .buckets(vec![0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 30.0]),
         &["query_name"],
     )
     .expect("metric can be created");
@@ -389,6 +390,109 @@ pub static ANALYTICS_DASHBOARD_DEGRADED_TOTAL: Lazy<IntCounterVec> = Lazy::new(|
             "Analytics dashboard responses served with a stale or incomplete state",
         ),
         &["query_name", "state"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+// ── Ranking policy evaluation and rollout (#436) ─────────────────────────────
+
+/// Offline ranking evaluation outcomes, labeled by decision.
+pub static RANKING_EVALUATION_DECISIONS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "ranking_evaluation_decisions_total",
+            "Offline ranking evaluations by decision (insufficient_data | thresholds_met | thresholds_breached)",
+        ),
+        &["decision"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+/// Ranking policy activation attempts, labeled by outcome (staged | blocked).
+pub static RANKING_POLICY_ACTIVATIONS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "ranking_policy_activations_total",
+            "Ranking policy activation attempts by outcome",
+        ),
+        &["outcome"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+// ── Backfill scheduler (#437) ────────────────────────────────────────────────
+
+/// Backfill scheduler admission decisions, labeled by machine-readable reason
+/// (allow or one of the documented deferral codes).
+pub static BACKFILL_SCHEDULER_DECISIONS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "backfill_scheduler_decisions_total",
+            "Backfill scheduler admission decisions by reason",
+        ),
+        &["decision"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+/// Backfill chunk outcomes (applied | completed).
+pub static BACKFILL_SCHEDULER_CHUNKS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "backfill_scheduler_chunks_total",
+            "Backfill chunks processed by outcome",
+        ),
+        &["outcome"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+// ── Identity-resolution collisions (#439) ─────────────────────────────────────
+
+/// Identity-resolution collisions observed, labeled by collision class.
+pub static ANALYTICS_IDENTITY_COLLISIONS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "analytics_identity_collisions_total",
+            "Identity-resolution collisions detected by collision class",
+        ),
+        &["collision_type"],
+    )
+    .expect("metric can be created");
+    REGISTRY
+        .register(Box::new(counter.clone()))
+        .expect("metric can be registered");
+    counter
+});
+
+/// Analytics joins quarantined because of identity collisions.
+pub static ANALYTICS_JOIN_QUARANTINE_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "analytics_join_quarantine_total",
+            "Analytics joins quarantined before execution, by reason",
+        ),
+        &["reason"],
     )
     .expect("metric can be created");
     REGISTRY
@@ -637,6 +741,12 @@ pub fn init_metrics() {
     Lazy::force(&ANALYTICS_DASHBOARD_QUERY_DURATION_SECONDS);
     Lazy::force(&ANALYTICS_DASHBOARD_BUDGET_VIOLATIONS_TOTAL);
     Lazy::force(&ANALYTICS_DASHBOARD_DEGRADED_TOTAL);
+    Lazy::force(&RANKING_EVALUATION_DECISIONS_TOTAL);
+    Lazy::force(&RANKING_POLICY_ACTIVATIONS_TOTAL);
+    Lazy::force(&BACKFILL_SCHEDULER_DECISIONS_TOTAL);
+    Lazy::force(&BACKFILL_SCHEDULER_CHUNKS_TOTAL);
+    Lazy::force(&ANALYTICS_IDENTITY_COLLISIONS_TOTAL);
+    Lazy::force(&ANALYTICS_JOIN_QUARANTINE_TOTAL);
     Lazy::force(&CLUB_EVENT_RSVP_TOTAL);
     Lazy::force(&CLUB_EVENT_RSVP_DURATION_SECONDS);
     Lazy::force(&CLUB_EVENT_OVERLAP_WARNINGS_TOTAL);
@@ -838,9 +948,7 @@ pub fn record_analytics_dashboard_incomplete(query_name: &str) {
 /// `CLUB_EVENT_RSVP_TOTAL`; identifiers (user, club, event) are intentionally
 /// not accepted here — attach them to the ambient tracing span instead.
 pub fn record_club_event_rsvp(outcome: &str, elapsed_secs: f64) {
-    CLUB_EVENT_RSVP_TOTAL
-        .with_label_values(&[outcome])
-        .inc();
+    CLUB_EVENT_RSVP_TOTAL.with_label_values(&[outcome]).inc();
     CLUB_EVENT_RSVP_DURATION_SECONDS
         .with_label_values(&[outcome])
         .observe(elapsed_secs);
@@ -911,8 +1019,7 @@ mod time_query_tests {
 
     #[tokio::test]
     async fn records_duration_and_passes_through_ok_results() {
-        let result: Result<i32, ()> =
-            time_query("test.ok_query", async { Ok(42) }).await;
+        let result: Result<i32, ()> = time_query("test.ok_query", async { Ok(42) }).await;
 
         assert_eq!(result, Ok(42));
         assert!(
@@ -925,8 +1032,7 @@ mod time_query_tests {
 
     #[tokio::test]
     async fn passes_through_errors_and_still_records_duration() {
-        let result: Result<i32, &str> =
-            time_query("test.err_query", async { Err("boom") }).await;
+        let result: Result<i32, &str> = time_query("test.err_query", async { Err("boom") }).await;
 
         assert_eq!(result, Err("boom"));
         assert!(
@@ -950,17 +1056,20 @@ mod analytics_metrics_tests {
         assert!(
             ANALYTICS_EVENTS_TOTAL
                 .with_label_values(&["accepted", "none"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             ANALYTICS_EVENTS_TOTAL
                 .with_label_values(&["deduplicated", "none"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             ANALYTICS_EVENTS_DEDUPLICATED_TOTAL
                 .with_label_values(&["v1"])
-                .get() >= 1
+                .get()
+                >= 1
         );
     }
 
@@ -971,12 +1080,14 @@ mod analytics_metrics_tests {
         assert!(
             ANALYTICS_EVENTS_REJECTED_TOTAL
                 .with_label_values(&["schema_invalid"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             ANALYTICS_EVENTS_TOTAL
                 .with_label_values(&["rejected", "schema_invalid"])
-                .get() >= 1
+                .get()
+                >= 1
         );
     }
 
@@ -988,12 +1099,14 @@ mod analytics_metrics_tests {
         assert!(
             ANALYTICS_IDENTITY_LINKS_TOTAL
                 .with_label_values(&["link", "accepted"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             ANALYTICS_IDENTITY_LINKS_TOTAL
                 .with_label_values(&["unlink", "rejected"])
-                .get() >= 1
+                .get()
+                >= 1
         );
     }
 
@@ -1011,7 +1124,8 @@ mod analytics_metrics_tests {
         assert!(
             ANALYTICS_DASHBOARD_BUDGET_VIOLATIONS_TOTAL
                 .with_label_values(&["test.over_budget", "latency"])
-                .get() >= 1
+                .get()
+                >= 1
         );
     }
 
@@ -1023,17 +1137,20 @@ mod analytics_metrics_tests {
         assert!(
             ANALYTICS_DASHBOARD_BUDGET_VIOLATIONS_TOTAL
                 .with_label_values(&["test.stale", "freshness"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             ANALYTICS_DASHBOARD_DEGRADED_TOTAL
                 .with_label_values(&["test.stale", "stale"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             ANALYTICS_DASHBOARD_DEGRADED_TOTAL
                 .with_label_values(&["test.incomplete", "incomplete"])
-                .get() >= 1
+                .get()
+                >= 1
         );
     }
 }
@@ -1050,12 +1167,14 @@ mod club_metrics_tests {
         assert!(
             CLUB_EVENT_RSVP_TOTAL
                 .with_label_values(&["capacity_full"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             CLUB_EVENT_RSVP_TOTAL
                 .with_label_values(&["duplicate"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             CLUB_EVENT_RSVP_DURATION_SECONDS
@@ -1073,12 +1192,14 @@ mod club_metrics_tests {
         assert!(
             CLUB_EVENT_OVERLAP_WARNINGS_TOTAL
                 .with_label_values(&["create"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             CLUB_EVENT_OVERLAP_WARNINGS_TOTAL
                 .with_label_values(&["rsvp"])
-                .get() >= 1
+                .get()
+                >= 1
         );
     }
 
@@ -1091,7 +1212,8 @@ mod club_metrics_tests {
         assert!(
             CLUB_ACTIVITY_SUMMARY_TOTAL
                 .with_label_values(&["generated"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert_eq!(
             CLUB_ACTIVITY_SUMMARY_FILTERED_TOTAL
@@ -1111,22 +1233,147 @@ mod club_metrics_tests {
         assert!(
             CLUB_ANNOUNCEMENT_TOTAL
                 .with_label_values(&["publish", "ok"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             CLUB_ANNOUNCEMENT_TOTAL
                 .with_label_values(&["acknowledge", "duplicate"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             CLUB_MEMBERSHIP_APPEAL_TOTAL
                 .with_label_values(&["submit", "ok"])
-                .get() >= 1
+                .get()
+                >= 1
         );
         assert!(
             CLUB_MEMBERSHIP_APPEAL_TOTAL
                 .with_label_values(&["review", "reviewer_not_independent"])
-                .get() >= 1
+                .get()
+                >= 1
+        );
+    }
+}
+
+/// Record an offline ranking evaluation decision (#436).
+pub fn record_ranking_evaluation_decision(decision: &str) {
+    RANKING_EVALUATION_DECISIONS_TOTAL
+        .with_label_values(&[decision])
+        .inc();
+}
+
+/// Record a ranking policy activation attempt outcome (#436).
+pub fn record_ranking_policy_activation(outcome: &str) {
+    RANKING_POLICY_ACTIVATIONS_TOTAL
+        .with_label_values(&[outcome])
+        .inc();
+}
+
+/// Record a backfill scheduler admission decision (#437), including every
+/// documented deferral reason so operators can see what is holding work back.
+pub fn record_backfill_decision(decision: &str) {
+    BACKFILL_SCHEDULER_DECISIONS_TOTAL
+        .with_label_values(&[decision])
+        .inc();
+}
+
+/// Record a processed backfill chunk outcome (#437).
+pub fn record_backfill_chunk(outcome: &str) {
+    BACKFILL_SCHEDULER_CHUNKS_TOTAL
+        .with_label_values(&[outcome])
+        .inc();
+}
+
+/// Record an identity-resolution collision class observed at the analytics
+/// boundary (#439).
+pub fn record_identity_collision(collision_type: &str) {
+    ANALYTICS_IDENTITY_COLLISIONS_TOTAL
+        .with_label_values(&[collision_type])
+        .inc();
+}
+
+/// Record an analytics join quarantined because of an identity collision
+/// (#439).
+pub fn record_join_quarantine(reason: &str) {
+    ANALYTICS_JOIN_QUARANTINE_TOTAL
+        .with_label_values(&[reason])
+        .inc();
+}
+
+#[cfg(test)]
+mod governance_metrics_tests {
+    use super::*;
+
+    #[test]
+    fn ranking_evaluation_and_activation_transitions_are_recorded() {
+        record_ranking_evaluation_decision("thresholds_met");
+        record_ranking_evaluation_decision("thresholds_breached");
+        record_ranking_policy_activation("blocked");
+        record_ranking_policy_activation("staged");
+
+        assert!(
+            RANKING_EVALUATION_DECISIONS_TOTAL
+                .with_label_values(&["thresholds_met"])
+                .get()
+                >= 1
+        );
+        assert!(
+            RANKING_EVALUATION_DECISIONS_TOTAL
+                .with_label_values(&["thresholds_breached"])
+                .get()
+                >= 1
+        );
+        assert!(
+            RANKING_POLICY_ACTIVATIONS_TOTAL
+                .with_label_values(&["blocked"])
+                .get()
+                >= 1
+        );
+        assert!(
+            RANKING_POLICY_ACTIVATIONS_TOTAL
+                .with_label_values(&["staged"])
+                .get()
+                >= 1
+        );
+    }
+
+    #[test]
+    fn backfill_scheduler_decisions_and_chunks_are_recorded() {
+        record_backfill_decision("latency_protection");
+        record_backfill_chunk("applied");
+
+        assert!(
+            BACKFILL_SCHEDULER_DECISIONS_TOTAL
+                .with_label_values(&["latency_protection"])
+                .get()
+                >= 1
+        );
+        assert!(
+            BACKFILL_SCHEDULER_CHUNKS_TOTAL
+                .with_label_values(&["applied"])
+                .get()
+                >= 1
+        );
+    }
+
+    #[test]
+    fn identity_collisions_and_join_quarantine_are_recorded() {
+        record_identity_collision("subject_multi_account");
+        record_join_quarantine("account_multi_subject");
+
+        assert!(
+            ANALYTICS_IDENTITY_COLLISIONS_TOTAL
+                .with_label_values(&["subject_multi_account"])
+                .get()
+                >= 1
+        );
+        assert!(
+            ANALYTICS_JOIN_QUARANTINE_TOTAL
+                .with_label_values(&["account_multi_subject"])
+                .get()
+                >= 1
         );
     }
 }

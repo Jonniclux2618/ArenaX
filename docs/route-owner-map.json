@@ -57,6 +57,7 @@
       "type": "canonical"
     },
     "DELETE /api/analytics/governance/synthetic/datasets/{dataset_name}": "rust-backend",
+    "DELETE /api/analytics/governance/backfill/jobs/{job_key}": "rust-backend",
     "DELETE /api/v1/auth/oauth/identities/:provider": {
       "owner": "typescript-server",
       "type": "canonical"
@@ -173,6 +174,16 @@
       "type": "cross-service-read"
     },
     "GET /api/analytics/governance/features/definitions": "rust-backend",
+    "GET /api/analytics/governance/backfill/jobs": "rust-backend",
+    "GET /api/analytics/governance/backfill/jobs/{job_key}": "rust-backend",
+    "GET /api/analytics/governance/backfill/jobs/{job_key}/estimate": "rust-backend",
+    "GET /api/analytics/governance/identity-collisions": "rust-backend",
+    "GET /api/analytics/governance/identity-collisions/quarantine": "rust-backend",
+    "GET /api/analytics/governance/projections": "rust-backend",
+    "GET /api/analytics/governance/projections/{projection_name}": "rust-backend",
+    "GET /api/analytics/governance/projections/{projection_name}/conformance": "rust-backend",
+    "GET /api/analytics/governance/ranking/policy-versions/{policy_key}": "rust-backend",
+    "GET /api/analytics/governance/ranking/evaluations/{policy_key}": "rust-backend",
     "GET /api/analytics/governance/lineage": "rust-backend",
     "GET /api/analytics/governance/lineage/metric": "rust-backend",
     "GET /api/analytics/governance/retention/proofs": "rust-backend",
@@ -830,6 +841,17 @@
       "type": "cross-service-read"
     },
     "POST /api/analytics/governance/features/compute": "rust-backend",
+    "POST /api/analytics/governance/backfill/jobs": "rust-backend",
+    "POST /api/analytics/governance/backfill/jobs/{job_key}/transition": "rust-backend",
+    "POST /api/analytics/governance/backfill/scheduler/run": "rust-backend",
+    "POST /api/analytics/governance/identity-collisions": "rust-backend",
+    "POST /api/analytics/governance/projections/{projection_name}/approve": "rust-backend",
+    "POST /api/analytics/governance/projections/{projection_name}/evaluate": "rust-backend",
+    "POST /api/analytics/governance/ranking/policy-versions": "rust-backend",
+    "POST /api/analytics/governance/ranking/policy-versions/{policy_key}/{version}/approve": "rust-backend",
+    "POST /api/analytics/governance/ranking/evaluations": "rust-backend",
+    "POST /api/analytics/governance/ranking/evaluations/{id}/review": "rust-backend",
+    "POST /api/analytics/governance/ranking/activations": "rust-backend",
     "POST /api/analytics/governance/features/definitions": "rust-backend",
     "POST /api/analytics/governance/features/definitions/{id}/approve": "rust-backend",
     "POST /api/analytics/governance/retention/purge": {
@@ -1412,6 +1434,7 @@
     "PUT /api/analytics/governance/retention/tiers": "rust-backend",
     "PUT /api/analytics/governance/scorecards/thresholds": "rust-backend",
     "PUT /api/analytics/governance/synthetic/datasets": "rust-backend",
+    "PUT /api/analytics/governance/projections": "rust-backend",
     "PUT /api/analytics/governance/thresholds": {
       "owner": "rust-backend",
       "type": "cross-service-read"
@@ -1500,6 +1523,28 @@
     "PUT /api/analytics/governance/retention/tiers",
     "PUT /api/analytics/governance/scorecards/thresholds",
     "PUT /api/analytics/governance/synthetic/datasets",
-    "PUT /api/analytics/governance/thresholds"
+    "PUT /api/analytics/governance/thresholds",
+    "GET /api/analytics/governance/backfill/jobs",
+    "GET /api/analytics/governance/backfill/jobs/{job_key}",
+    "GET /api/analytics/governance/backfill/jobs/{job_key}/estimate",
+    "GET /api/analytics/governance/identity-collisions",
+    "GET /api/analytics/governance/identity-collisions/quarantine",
+    "GET /api/analytics/governance/projections",
+    "GET /api/analytics/governance/projections/{projection_name}",
+    "GET /api/analytics/governance/projections/{projection_name}/conformance",
+    "GET /api/analytics/governance/ranking/policy-versions/{policy_key}",
+    "GET /api/analytics/governance/ranking/evaluations/{policy_key}",
+    "POST /api/analytics/governance/backfill/jobs",
+    "POST /api/analytics/governance/backfill/jobs/{job_key}/transition",
+    "POST /api/analytics/governance/backfill/scheduler/run",
+    "POST /api/analytics/governance/identity-collisions",
+    "POST /api/analytics/governance/projections/{projection_name}/approve",
+    "POST /api/analytics/governance/projections/{projection_name}/evaluate",
+    "POST /api/analytics/governance/ranking/policy-versions",
+    "POST /api/analytics/governance/ranking/policy-versions/{policy_key}/{version}/approve",
+    "POST /api/analytics/governance/ranking/evaluations",
+    "POST /api/analytics/governance/ranking/evaluations/{id}/review",
+    "POST /api/analytics/governance/ranking/activations",
+    "PUT /api/analytics/governance/projections"
   ]
 }

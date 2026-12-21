@@ -1,6 +1,10 @@
 // Service layer module for ArenaX
 pub mod achievement_service;
 pub mod analytics_service;
+pub mod ranking_evaluation;
+pub mod analytics_backfill_scheduler;
+pub mod analytics_projection_contracts;
+pub mod identity_resolution;
 pub mod analytics_governance;
 pub mod analytics_data_governance;
 pub mod analytics_retention_tiers;

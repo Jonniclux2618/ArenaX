@@ -480,6 +480,8 @@ async fn main() -> io::Result<()> {
                     // Tournament endpoints — full lifecycle
                     .configure(crate::http::tournament_operations_handler::configure_routes)
                     .configure(crate::http::tournament_handler::configure_routes)
+                    // User-scoped notification preference center — Issue #445
+                    .configure(crate::http::notification_handler::configure)
                     // Match authority endpoints — on-chain match FSM
                     .configure(crate::http::match_authority_handler::configure_routes)
                     // Private dispute evidence upload and retrieval.

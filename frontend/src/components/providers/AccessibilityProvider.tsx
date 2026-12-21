@@ -68,7 +68,9 @@ const AccessibilityContext = createContext<AccessibilityContextType | undefined>
 
 export function AccessibilityProvider({ children }: { children: ReactNode }) {
   const [preferences, setPreferences] = useState<AccessibilityPreferences>({
-    prefersReducedMotion: false,
+    // Unified motion policy (#446): seed from the saved accessibility
+    // preference OR the OS query so the class-writer below starts correct.
+    prefersReducedMotion: prefersReducedMotion(),
     prefersHighContrast: false,
     screenReaderEnabled: false,
     isKeyboardUser: false,
@@ -117,7 +119,13 @@ export function AccessibilityProvider({ children }: { children: ReactNode }) {
     const contrastMq = window.matchMedia("(prefers-contrast: more)");
 
     const handleMotion = (e: MediaQueryListEvent | MediaQueryList) => {
-      setPreferences((prev) => ({ ...prev, prefersReducedMotion: e.matches }));
+      // OR with the persisted preference: a live system reduce setting must
+      // keep motion reduced even when the saved preference is off (#446).
+      const persisted = readPersistedReducedMotionPref();
+      setPreferences((prev) => ({
+        ...prev,
+        prefersReducedMotion: e.matches || persisted,
+      }));
       if (e.matches) {
         a11yAnalytics.track("reduced_motion_detected");
         setA11yEvents(a11yAnalytics.getEvents());
@@ -145,8 +153,25 @@ export function AccessibilityProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // ── Detect keyboard vs pointer navigation ─────────────────────────────────
-  // We add a `.keyboard-user` class on <body> and set `isKeyboardUser` so
+  // ── Re-resolve reduced motion when the saved preference changes (#446) ────
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePrefChange = () => {
+      setPreferences((prev) => ({
+        ...prev,
+        prefersReducedMotion: prefersReducedMotion(),
+      }));
+    };
+    window.addEventListener(MOTION_PREF_CHANGE_EVENT, handlePrefChange);
+    window.addEventListener("storage", handlePrefChange);
+    return () => {
+      window.removeEventListener(MOTION_PREF_CHANGE_EVENT, handlePrefChange);
+      window.removeEventListener("storage", handlePrefChange);
+    };
+  }, []);
+
+  // ── Detect keyboard vs pointer navigation ─────────────────────────────────  // We add a `.keyboard-user` class on <body> and set `isKeyboardUser` so
   // components can conditionally render more prominent focus indicators.
 
   useEffect(() => {
@@ -180,10 +205,16 @@ export function AccessibilityProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ── Apply CSS classes to <html> for global a11y styles ────────────────────
+  // Reduced motion resolves through the unified policy (#446): saved
+  // accessibility preference OR the OS media query, so this writer can never
+  // remove the class that the persisted-preference writer just added.
 
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle("reduce-motion", preferences.prefersReducedMotion);
+    root.classList.toggle(
+      "reduce-motion",
+      preferences.prefersReducedMotion,
+    );
     root.classList.toggle("high-contrast", preferences.prefersHighContrast);
     root.classList.toggle("screen-reader", preferences.screenReaderEnabled);
   }, [preferences.prefersReducedMotion, preferences.prefersHighContrast, preferences.screenReaderEnabled]);

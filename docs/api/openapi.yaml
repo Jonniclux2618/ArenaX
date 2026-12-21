@@ -56,6 +56,8 @@ tags:
     description: Player skill and fair-play scores
   - name: Idempotency
     description: Idempotency key management and configuration
+  - name: Wallet
+    description: Wallet balances and transaction history
   - name: Health
     description: Service health checks
   - name: WebSocket
@@ -1026,11 +1028,109 @@ paths:
                     type: string
                     nullable: true
 
+  # ── Tournaments: operator bracket seeding (#444) ────────────────────────────
+  /api/tournaments/{id}/seeding:
+    put:
+      tags: [Tournaments]
+      summary: Save an operator-arranged bracket seed order (admin/organizer)
+      description: |
+        Applies a drag-free, keyboard-operable seed order before the bracket is
+        generated. The plan must cover the roster exactly once: full coverage,
+        no duplicate participants, no duplicate or out-of-range seeds. Saving
+        is refused with `409` once the tournament has started, because a
+        started bracket is never re-seeded.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seeding]
+              properties:
+                seeding:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [playerId, seed]
+                    properties:
+                      playerId:
+                        type: string
+                        format: uuid
+                      seed:
+                        type: integer
+                        minimum: 1
+            example:
+              seeding:
+                - { playerId: "11111111-1111-1111-1111-111111111111", seed: 1 }
+                - { playerId: "22222222-2222-2222-2222-222222222222", seed: 2 }
+      responses:
+        "200":
+          description: Seeding saved; the response echoes the applied order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                      tournamentId:
+                        type: string
+                        format: uuid
+                      seeding:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            playerId:
+                              type: string
+                              format: uuid
+                            seed:
+                              type: integer
+        "400":
+          description: Plan does not cover the roster exactly, or a player id is malformed
+        "401":
+          description: Authentication required
+        "403":
+          description: Only admins or organizers may change bracket seeding
+        "404":
+          description: Tournament or plan participant not found
+        "409":
+          description: Bracket seeding is locked because the tournament already started
   # ── Notifications ────────────────────────────────────────────────────────────
   /api/notifications:
     get:
       tags: [Notifications]
       summary: List notifications (newest first, max 100)
+      description: |
+        Page with `page`/`offset` + `limit`, or resume a large feed with the
+        opaque `cursor` returned as `nextCursor` by a previous page (#447).
+        Cursor pages are bounded on `(createdAt, id)`, so rows inserted or
+        deleted above the boundary never duplicate or skip entries.
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Opaque resume cursor (`nextCursor` of the prior page)
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
       responses:
         "200":
           description: Notification list
@@ -1043,6 +1143,12 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Notification'
+                  nextCursor:
+                    type: string
+                    nullable: true
+                    description: Present only in cursor mode when more rows may exist
+        "400":
+          description: Malformed cursor (unknown version, non-integer timestamp, or invalid row id)
     post:
       tags: [Notifications]
       summary: Create a notification
@@ -1105,6 +1211,98 @@ paths:
         "404":
           description: Notification not found
 
+  # ── Notifications: preference center (#445) ─────────────────────────────────
+  /api/notifications/preferences:
+    get:
+      tags: [Notifications]
+      summary: Get the caller's notification preferences by channel
+      description: |
+        Returns one toggle per delivery channel (`in_app`, `push`, `email`)
+        plus the email product-category opt-outs. `mandatoryCategories` names
+        the categories that are always delivered and cannot be disabled here,
+        and `mandatoryNotice` carries the canonical explanation clients should
+        render next to them.
+      responses:
+        "200":
+          description: Preference state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      channels:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            channel:
+                              type: string
+                              enum: [in_app, push, email]
+                            enabled:
+                              type: boolean
+                      categories:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            category:
+                              type: string
+                            subscribed:
+                              type: boolean
+                            optional:
+                              type: boolean
+                      mandatoryCategories:
+                        type: array
+                        items:
+                          type: string
+                      mandatoryNotice:
+                        type: string
+        "401":
+          description: Authentication required
+    put:
+      tags: [Notifications]
+      summary: Update one channel toggle or one email category toggle
+      description: |
+        Exactly one target per request: either `channel` + `enabled`, or
+        `category` + `subscribed`. Repeating a request with the same value is
+        idempotent. The response echoes the full preference payload a GET
+        would return, so callers never need a second round trip to confirm the
+        persisted state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                channel:
+                  type: string
+                  enum: [in_app, push, email]
+                enabled:
+                  type: boolean
+                category:
+                  type: string
+                subscribed:
+                  type: boolean
+            example: { "channel": "push", "enabled": true }
+      responses:
+        "200":
+          description: Updated preference state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "400":
+          description: Unknown channel/category, missing value, or a body targeting both a channel and a category
+        "401":
+          description: Authentication required
+
   # ── Reputation ───────────────────────────────────────────────────────────────
   /api/reputation/player/{user_id}:
     get:
@@ -1135,6 +1333,9 @@ paths:
     get:
       tags: [Reputation]
       summary: Get reputation event history
+      description: |
+        Page with `page`/`offset` + `limit`, or resume with the opaque
+        `cursor` from a prior page's `nextCursor` (#447).
       parameters:
         - name: user_id
           in: path
@@ -1142,6 +1343,19 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Opaque resume cursor (`nextCursor` of the prior page)
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
       responses:
         "200":
           description: History events
@@ -1170,6 +1384,12 @@ paths:
                           nullable: true
                         created_at:
                           type: string
+                  nextCursor:
+                    type: string
+                    nullable: true
+                    description: Present only in cursor mode when more rows may exist
+        "400":
+          description: Malformed cursor
 
   /api/reputation/bad-actors:
     get:
@@ -1259,6 +1479,88 @@ paths:
       responses:
         "200":
           description: Framework info
+
+  # ── Wallet transaction history (#447) ────────────────────────────────────────
+  /api/wallet/transactions:
+    get:
+      tags: [Wallet]
+      summary: List the caller's wallet transactions
+      description: |
+        Page with `page`/`offset` + `limit`, or resume a large history with
+        the opaque `cursor` from a prior page's `nextCursor` (#447). Cursor
+        pages are keyset-bounded on `(createdAt, id)`, so newly inserted or
+        deleted transactions never duplicate or skip rows in a resumed view.
+        Amounts are exact decimals paired with an explicit ISO 4217-style
+        `currency`; timestamps are RFC 3339 UTC instants.
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Opaque resume cursor (`nextCursor` of the prior page)
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+      responses:
+        "200":
+          description: Transaction page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        transaction_type:
+                          type: string
+                          enum: [deposit, withdrawal, payment, refund, prize, entry_fee, fee]
+                        amount:
+                          type: string
+                          description: Exact decimal string (e.g. "1234.50")
+                        currency:
+                          type: string
+                        status:
+                          type: string
+                          enum: [pending, processing, completed, failed, cancelled, refunded]
+                        reference:
+                          type: string
+                        description:
+                          type: string
+                        stellar_transaction_id:
+                          type: string
+                          nullable: true
+                        created_at:
+                          type: string
+                          format: date-time
+                        completed_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  limit:
+                    type: integer
+                  nextCursor:
+                    type: string
+                    nullable: true
+                    description: Present only in cursor mode when more rows may exist
+        "400":
+          description: Malformed cursor (unknown version, non-integer timestamp, or invalid row id)
+        "401":
+          description: Authentication required
 
   # ── WebSocket ────────────────────────────────────────────────────────────────
   /ws:

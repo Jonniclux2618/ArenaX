@@ -68,6 +68,13 @@ interface MatchHistoryProps {
   onLoadMore?: () => void;
   /** Show spinner while loading more */
   isLoadingMore?: boolean;
+  /**
+   * Human-readable failure of the latest page load (issue #447). When set,
+   * the list renders an explicit retry region instead of silently stopping.
+   */
+  loadError?: string | null;
+  /** Re-issues the failed page load; wired to the cursor hook's retry. */
+  onRetryLoadMore?: () => void;
   /** Disable virtual scrolling (e.g. for short lists < 20 items) */
   disableVirtualization?: boolean;
   /**
@@ -290,6 +297,8 @@ export function MatchHistory({
   virtualHeight = 560,
   onLoadMore,
   isLoadingMore = false,
+  loadError = null,
+  onRetryLoadMore,
   disableVirtualization = false,
   infiniteScroll,
   hasMore,
@@ -780,6 +789,25 @@ export function MatchHistory({
                 index={index}
               />
             ))}
+          </div>
+        )}
+
+        {/* Explicit retry state for a failed page load (#447): the list keeps
+            its rows and offers to re-issue the failed page. */}
+        {loadError && (
+          <div
+            role="alert"
+            className="mt-4 flex flex-col items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-center"
+          >
+            <p className="text-sm text-destructive">
+              Failed to load more matches: {loadError}. Your place in the list is
+              preserved.
+            </p>
+            {onRetryLoadMore && (
+              <Button variant="outline" size="sm" onClick={onRetryLoadMore}>
+                Retry loading matches
+              </Button>
+            )}
           </div>
         )}
 

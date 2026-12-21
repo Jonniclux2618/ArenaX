@@ -6,11 +6,12 @@
 //! - Admin functions for managing bad actors
 
 use crate::api_error::ApiError;
-use crate::models::{ApiResponse, PaginatedResponse, PaginationParams};
+use crate::models::{ApiResponse, HistoryCursor, PaginatedResponse, PaginationParams};
 use crate::service::reputation_service::PlayerReputation;
 use actix_web::{web, HttpResponse};
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
+use sqlx::Row;
 use uuid::Uuid;
 
 /// Player reputation response
@@ -62,6 +63,37 @@ pub struct ReputationEventResponse {
     pub transaction_hash: Option<String>,
     pub created_at: String,
 }
+
+/// Follow-on keyset boundary from a raw cursor-mode reputation row.
+fn reputation_cursor_from_row(row: &sqlx::pg::PgRow) -> Option<HistoryCursor> {
+    let created_at: chrono::DateTime<chrono::Utc> = row.try_get("created_at").ok()?;
+    let id: Uuid = row.try_get("id").ok()?;
+    Some(HistoryCursor {
+        created_at_micros: created_at.timestamp_micros(),
+        id: id.to_string(),
+    })
+}
+
+/// Cursor-mode row serialisation, field-for-field identical to
+/// [`ReputationEventResponse`]'s serde output so cursor and page/offset
+/// payloads differ only by the extra `nextCursor`.
+fn reputation_row_to_json(row: &sqlx::pg::PgRow) -> serde_json::Value {
+    let created_at: chrono::DateTime<chrono::Utc> =
+        row.try_get("created_at").unwrap_or_else(|_| chrono::Utc::now());
+    serde_json::json!({
+        "id": row.try_get::<Uuid, _>("id").unwrap_or_default(),
+        "user_id": row.try_get::<Uuid, _>("user_id").unwrap_or_default(),
+        "event_type": row.try_get::<String, _>("event_type").unwrap_or_default(),
+        "skill_delta": row.try_get::<i32, _>("skill_delta").unwrap_or_default(),
+        "fair_play_delta": row.try_get::<i32, _>("fair_play_delta").unwrap_or_default(),
+        "scoring_version": row.try_get::<i32, _>("scoring_version").unwrap_or_default(),
+        "match_id": row.try_get::<Option<Uuid>, _>("match_id").unwrap_or(None),
+        "match_authority_id": row.try_get::<Option<Uuid>, _>("match_authority_id").unwrap_or(None),
+        "transaction_hash": row.try_get::<Option<String>, _>("transaction_hash").unwrap_or(None),
+        "created_at": created_at.to_rfc3339(),
+    })
+}
+
 
 /// Get player reputation
 pub async fn get_player_reputation(
@@ -156,7 +188,13 @@ pub async fn get_my_reputation(
     Ok(HttpResponse::Ok().json(ApiResponse::success(rep)))
 }
 
-/// Get reputation history for a player
+/// Get reputation history for a player.
+///
+/// Cursor mode (issue #447): `?cursor=&limit=` pages the event feed by the
+/// `(created_at, id)` keyset of the last row the client has already seen, so
+/// resumed views tolerate rows inserted or deleted elsewhere in the feed
+/// without duplicating or skipping events. Page/offset clients keep the exact
+/// envelope they have today; cursor clients additionally read `nextCursor`.
 pub async fn get_reputation_history(
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<Uuid>,
@@ -164,7 +202,6 @@ pub async fn get_reputation_history(
 ) -> Result<HttpResponse, ApiError> {
     let user_id = path.into_inner();
     let limit = query.resolved_limit();
-    let offset = query.sql_offset();
 
     let total: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM reputation_events WHERE user_id = $1",
@@ -173,6 +210,52 @@ pub async fn get_reputation_history(
     .fetch_one(pool.get_ref())
     .await
     .map_err(|e| ApiError::database_error(e))?;
+
+    if let Some(raw_cursor) = query.cursor.as_deref() {
+        let cursor = HistoryCursor::parse(raw_cursor).map_err(ApiError::bad_request)?;
+        let boundary_ts = chrono::DateTime::from_timestamp_micros(cursor.created_at_micros)
+            .ok_or_else(|| ApiError::bad_request("cursor timestamp is out of range"))?;
+        let boundary_id = Uuid::parse_str(&cursor.id)
+            .map_err(|_| ApiError::bad_request("cursor row id segment is not a valid id"))?;
+
+        let rows = sqlx::query(
+            r#"
+            SELECT id, user_id, event_type, skill_delta, fair_play_delta, scoring_version,
+                   match_id, match_authority_id, transaction_hash, created_at
+            FROM reputation_events
+            WHERE user_id = $1
+              AND (created_at < $2 OR (created_at = $2 AND id < $3))
+            ORDER BY created_at DESC, id DESC
+            LIMIT $4
+            "#,
+        )
+        .bind(user_id)
+        .bind(boundary_ts)
+        .bind(boundary_id)
+        .bind(limit + 1)
+        .fetch_all(pool.get_ref())
+        .await
+        .map_err(|e| ApiError::database_error(e))?;
+
+        let has_more = rows.len() as i64 > limit;
+        let page_rows: Vec<sqlx::pg::PgRow> =
+            rows.into_iter().take(limit as usize).collect();
+
+        let next_cursor = if has_more {
+            page_rows.last().and_then(reputation_cursor_from_row).map(|c| c.encode())
+        } else {
+            None
+        };
+
+        let data: Vec<serde_json::Value> =
+            page_rows.iter().map(reputation_row_to_json).collect();
+
+        return Ok(HttpResponse::Ok().json(
+            PaginatedResponse::new(data, total, &query).with_next_cursor(next_cursor),
+        ));
+    }
+
+    let offset = query.sql_offset();
 
     let history = sqlx::query_as!(
         ReputationEventResponse,

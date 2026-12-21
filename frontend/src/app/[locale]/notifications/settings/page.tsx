@@ -21,6 +21,7 @@ import {
   CardTitle,
 } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { NotificationPreferenceCenter } from "@/components/notifications/NotificationPreferenceCenter";
 
 const preferenceConfig: Array<{
   type: NotificationType;
@@ -100,6 +101,9 @@ export default function NotificationSettingsPage() {
 
   return (
     <div className="py-8 max-w-3xl mx-auto space-y-6 animate-in fade-in duration-500">
+      {/* Backend-backed channel/category preference center (#445). */}
+      <NotificationPreferenceCenter />
+
       <Card>
         <CardHeader>
           <CardTitle>Notification Settings</CardTitle>

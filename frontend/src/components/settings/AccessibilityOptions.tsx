@@ -16,6 +16,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import type { AccessibilityOptions as AccessibilityOptionsType } from "@/types/settings";
+import { useUserPreferences } from "@/contexts/UserPreferencesContext";
 import { colorblindModes } from "@/data/settings";
 
 interface AccessibilityOptionsProps {
@@ -31,6 +32,7 @@ export function AccessibilityOptions({
   onSave,
   isSaving,
 }: AccessibilityOptionsProps) {
+  const { setAccessibilityPref } = useUserPreferences();
   const [saveSuccess, setSaveSuccess] = useState(false);
 
   const handleSave = async () => {
@@ -284,11 +286,22 @@ export function AccessibilityOptions({
               <div>
                 <p className="text-sm font-medium">Reduce Motion</p>
                 <p className="text-xs text-muted-foreground">
-                  Minimize animations and motion effects
+                  Minimize animations and motion effects. Applies your saved
+                  preference everywhere and also turns on automatically when
+                  your system requests reduced motion.
                 </p>
               </div>
             </div>
-            <Switch checked={settings.reducedMotion} onCheckedChange={(checked) => onUpdate({ reducedMotion: checked })} />
+            <Switch
+              checked={settings.reducedMotion}
+              onCheckedChange={(checked) => {
+                onUpdate({ reducedMotion: checked });
+                // Keep the unified reduced-motion resolver (#446) in sync with
+                // the saved accessibility preference this panel edits.
+                setAccessibilityPref("reducedMotion", checked);
+              }}
+              aria-label="Reduce motion"
+            />
           </div>
 
           <div className="flex items-center justify-between p-4 bg-muted/30 rounded-lg">

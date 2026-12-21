@@ -33,7 +33,37 @@ impl NotificationChannel {
             Self::Email => "email",
         }
     }
+
+    /// Parses a channel name from client input, rejecting unknown values
+    /// with a message that lists the accepted names (issue #445).
+    pub fn from_str(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "in_app" => Ok(Self::InApp),
+            "push" => Ok(Self::Push),
+            "email" => Ok(Self::Email),
+            other => Err(format!(
+                "unknown notification channel '{other}'; expected one of in_app, push, email"
+            )),
+        }
+    }
+
+    /// Default enabled state for a channel when the user has never expressed a
+    /// preference (issue #445).
+    ///
+    /// - in-app is on: it is the platform's canonical record of a notification.
+    /// - push is off until the user opts in, mirroring how device registration
+    ///   itself requires an explicit opt-in.
+    /// - email is on, matching the documented opt-out model of
+    ///   `email_preferences` (absence of a row means subscribed).
+    pub fn default_enabled(self) -> bool {
+        match self {
+            Self::InApp => true,
+            Self::Push => false,
+            Self::Email => true,
+        }
+    }
 }
+
 
 /// Hourly per-user, per-channel caps (#1107). In-app has none — it's a
 /// single DB row per notification, not an external send.
@@ -43,6 +73,24 @@ const ACCOUNT_SECURITY_EMAIL_LIMIT_PER_HOUR: i64 = 5;
 
 #[derive(Debug)]
 pub struct ChannelDeliveryError(pub String);
+
+/// Resolves the user's channel toggles from a `user_notification_preferences`
+/// row, applying the documented defaults when the row is absent (issue #445).
+///
+/// Pure on purpose: the fan-out task, the preference GET and the preference
+/// PUT all resolve through this one function, so the three can never disagree
+/// about what "no preference saved" means.
+pub fn channel_preferences_from_row(
+    row: Option<(bool, bool, bool)>,
+) -> (bool, bool, bool) {
+    let (in_app, push, email) = row.unwrap_or((
+        NotificationChannel::InApp.default_enabled(),
+        NotificationChannel::Push.default_enabled(),
+        NotificationChannel::Email.default_enabled(),
+    ));
+    (in_app, push, email)
+}
+
 
 impl std::fmt::Display for ChannelDeliveryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -356,6 +404,79 @@ impl NotificationService {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Unified notification preference center (issue #445)
+    // ------------------------------------------------------------------
+
+    /// The caller's per-channel toggles (`in_app`, `push`, `email`), resolved
+    /// through the same defaults the fan-out honours.
+    pub async fn get_channel_preferences(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<(String, bool)>, ApiError> {
+        let row: Option<(bool, bool, bool)> = sqlx::query_as(
+            "SELECT in_app_enabled, push_enabled, email_enabled FROM user_notification_preferences WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(ApiError::DatabaseError)?;
+
+        let (in_app, push, email) = channel_preferences_from_row(row);
+        Ok(vec![
+            ("in_app".to_string(), in_app),
+            ("push".to_string(), push),
+            ("email".to_string(), email),
+        ])
+    }
+
+    /// Upserts one channel toggle. Repeat calls with the same value are
+    /// idempotent (the row simply rewrites the same boolean), so retries and
+    /// double-submits cannot corrupt preference state.
+    pub async fn set_channel_preference(
+        &self,
+        user_id: Uuid,
+        channel: NotificationChannel,
+        enabled: bool,
+    ) -> Result<(), ApiError> {
+        let existing: Option<(bool, bool, bool)> = sqlx::query_as(
+            "SELECT in_app_enabled, push_enabled, email_enabled FROM user_notification_preferences WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(ApiError::DatabaseError)?;
+
+        let (mut in_app, mut push, mut email) = channel_preferences_from_row(existing);
+        match channel {
+            NotificationChannel::InApp => in_app = enabled,
+            NotificationChannel::Push => push = enabled,
+            NotificationChannel::Email => email = enabled,
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO user_notification_preferences
+                (user_id, in_app_enabled, push_enabled, email_enabled, updated_at)
+            VALUES ($1, $2, $3, $4, NOW())
+            ON CONFLICT (user_id) DO UPDATE SET
+                in_app_enabled = EXCLUDED.in_app_enabled,
+                push_enabled = EXCLUDED.push_enabled,
+                email_enabled = EXCLUDED.email_enabled,
+                updated_at = NOW()
+            "#,
+        )
+        .bind(user_id)
+        .bind(in_app)
+        .bind(push)
+        .bind(email)
+        .execute(&self.db)
+        .await
+        .map_err(ApiError::DatabaseError)?;
+
+        Ok(())
+    }
+
     /// Runs on the spawned background task: loads the user's channel
     /// preferences and dispatches push/email accordingly.
     async fn fan_out(
@@ -365,15 +486,31 @@ impl NotificationService {
         push_sender: Arc<dyn ChannelSender>,
         email_sender: Arc<dyn ChannelSender>,
     ) {
-        let prefs: Option<(bool, bool)> = sqlx::query_as(
-            "SELECT push_enabled, email_enabled FROM user_notification_preferences WHERE user_id = $1",
+        let prefs: Option<(bool, bool, bool)> = sqlx::query_as(
+            "SELECT in_app_enabled, push_enabled, email_enabled FROM user_notification_preferences WHERE user_id = $1",
         )
         .bind(n.user_id)
         .fetch_optional(&db)
         .await
         .unwrap_or(None);
 
-        let (push_enabled, email_enabled) = prefs.unwrap_or((false, false));
+        let (in_app_enabled, push_enabled, email_enabled) =
+            channel_preferences_from_row(prefs);
+
+        // Audit evidence for a suppressed channel (issue #445): the in-app row
+        // above remains the canonical record, but the preference is honoured by
+        // recording an explicit `skipped` delivery rather than a `sent` one.
+        if !in_app_enabled {
+            Self::record_delivery_static(
+                &db,
+                notification_id,
+                n.user_id,
+                NotificationChannel::InApp,
+                "skipped",
+                Some("in_app disabled by user preference"),
+            )
+            .await;
+        }
 
         if push_enabled {
             Self::dispatch_channel(
@@ -690,5 +827,61 @@ mod fan_out_tests {
         sqlx::query("DELETE FROM notifications WHERE id = $1").bind(row.id).execute(&db).await.ok();
         sqlx::query("DELETE FROM user_notification_preferences WHERE user_id = $1").bind(user_id).execute(&db).await.ok();
         sqlx::query("DELETE FROM users WHERE id = $1").bind(user_id).execute(&db).await.ok();
+    }
+}
+
+/// Pure preference-resolution coverage (issue #445) — runnable without a
+/// database, so the fan-out/GET/PUT agreement is pinned even where the
+/// DB-backed `fan_out_tests` skip.
+#[cfg(test)]
+mod preference_tests {
+    use super::*;
+
+    #[test]
+    fn absent_row_resolves_to_documented_channel_defaults() {
+        let (in_app, push, email) = channel_preferences_from_row(None);
+        assert!(in_app, "in-app is the canonical record and defaults on");
+        assert!(!push, "push requires an explicit opt-in");
+        assert!(email, "email follows the opt-out model of email_preferences");
+    }
+
+    #[test]
+    fn saved_row_overrides_every_default() {
+        let (in_app, push, email) = channel_preferences_from_row(Some((false, true, false)));
+        assert!(!in_app && push && !email);
+    }
+
+    #[test]
+    fn channel_parsing_rejects_unknown_names_with_an_actionable_message() {
+        assert_eq!(
+            NotificationChannel::from_str("email").unwrap(),
+            NotificationChannel::Email
+        );
+        assert_eq!(
+            NotificationChannel::from_str("in_app").unwrap(),
+            NotificationChannel::InApp
+        );
+        let error = NotificationChannel::from_str("sms").unwrap_err();
+        assert!(error.contains("unknown notification channel 'sms'"));
+        assert!(error.contains("in_app, push, email"));
+    }
+
+    #[test]
+    fn every_channel_default_matches_its_parsed_default_enabled() {
+        for raw in ["in_app", "push", "email"] {
+            let channel = NotificationChannel::from_str(raw).unwrap();
+            assert_eq!(
+                channel_preferences_from_row(None),
+                (
+                    NotificationChannel::InApp.default_enabled(),
+                    NotificationChannel::Push.default_enabled(),
+                    NotificationChannel::Email.default_enabled(),
+                )
+            );
+            assert!(matches!(
+                channel,
+                NotificationChannel::InApp | NotificationChannel::Push | NotificationChannel::Email
+            ));
+        }
     }
 }

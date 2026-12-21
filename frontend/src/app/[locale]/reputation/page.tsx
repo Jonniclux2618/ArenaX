@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
-import { Shield, ShieldCheck, ShieldAlert, Star, TrendingUp, TrendingDown, Clock, RefreshCw, ChevronLeft, ChevronRight } from "lucide-react";
+import React from "react";
+import { Shield, ShieldCheck, ShieldAlert, Star, TrendingUp, TrendingDown, Clock, RefreshCw } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { ProtectedPage } from "@/components/navigation/ProtectedPage";
 import { ReputationBadge } from "@/components/profile/ReputationBadge";
-import { useMyReputation, useReputationHistory, TIER_CONFIG } from "@/hooks/useReputation";
+import { useMyReputation, useReputationHistoryCursor, TIER_CONFIG } from "@/hooks/useReputation";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 
@@ -161,7 +161,6 @@ function HistoryRow({ event }: { event: { event_type: string; skill_delta: numbe
 
 export default function ReputationPage() {
   const { user } = useAuth();
-  const [historyPage, setHistoryPage] = useState(1);
 
   const {
     data: reputation,
@@ -170,12 +169,16 @@ export default function ReputationPage() {
     refetch: refetchRep,
   } = useMyReputation();
 
+  // Cursor-paginated history (#447): resumable pages with explicit retry,
+  // immune to events being inserted or deleted while the user is away.
   const {
-    data: history,
-    isLoading: histLoading,
-    isError: histError,
-    refetch: refetchHist,
-  } = useReputationHistory(user?.id ?? "", historyPage);
+    items: historyEvents,
+    loading: histLoading,
+    error: histError,
+    hasMore: histHasMore,
+    loadMore: loadMoreHistory,
+    retry: retryHistory,
+  } = useReputationHistoryCursor(user?.id ?? "");
 
   const tier = reputation?.tier ?? "average";
   const tierConfig = TIER_CONFIG[tier];
@@ -292,15 +295,16 @@ export default function ReputationPage() {
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base font-semibold">History</CardTitle>
-              {history && (
+              {historyEvents.length > 0 && (
                 <span className="text-xs text-muted-foreground">
-                  {history.total} event{history.total !== 1 ? "s" : ""}
+                  Showing {historyEvents.length} loaded event
+                  {historyEvents.length !== 1 ? "s" : ""}
                 </span>
               )}
             </div>
           </CardHeader>
           <CardContent>
-            {histLoading ? (
+            {histLoading && historyEvents.length === 0 ? (
               <div className="space-y-3">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} className="flex items-center gap-4 py-2.5">
@@ -316,46 +320,40 @@ export default function ReputationPage() {
             ) : histError ? (
               <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
                 <p className="text-sm text-muted-foreground">
-                  Could not load history — please try again.
+                  Could not load history — your place in the list is preserved.
                 </p>
-                <Button variant="outline" size="sm" onClick={() => refetchHist()} className="gap-2">
+                <Button variant="outline" size="sm" onClick={() => void retryHistory()} className="gap-2">
                   <RefreshCw className="h-4 w-4" />
                   Retry
                 </Button>
               </div>
-            ) : history && history.data.length > 0 ? (
+            ) : historyEvents.length > 0 ? (
               <>
-                {history.data.map((event) => (
+                {historyEvents.map((event) => (
                   <HistoryRow key={event.id} event={event} />
                 ))}
 
-                {/* Pagination */}
-                {history.total > history.per_page && (
-                  <div className="flex items-center justify-between mt-4 pt-4 border-t">
+                {histHasMore ? (
+                  <div className="mt-4 pt-4 border-t">
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={historyPage <= 1}
-                      onClick={() => setHistoryPage((p) => p - 1)}
-                      className="gap-1"
+                      onClick={() => void loadMoreHistory()}
+                      disabled={histLoading}
+                      aria-busy={histLoading}
+                      className="gap-2"
                     >
-                      <ChevronLeft className="h-4 w-4" />
-                      Previous
-                    </Button>
-                    <span className="text-xs text-muted-foreground">
-                      Page {historyPage} of {Math.ceil(history.total / history.per_page)}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={historyPage >= Math.ceil(history.total / history.per_page)}
-                      onClick={() => setHistoryPage((p) => p + 1)}
-                      className="gap-1"
-                    >
-                      Next
-                      <ChevronRight className="h-4 w-4" />
+                      <RefreshCw
+                        className={cn("h-4 w-4", histLoading && "animate-spin")}
+                        aria-hidden="true"
+                      />
+                      {histLoading ? "Loading…" : "Load more history"}
                     </Button>
                   </div>
+                ) : (
+                  <p className="mt-4 pt-4 border-t text-xs text-muted-foreground text-center" role="status">
+                    End of reputation history.
+                  </p>
                 )}
               </>
             ) : (

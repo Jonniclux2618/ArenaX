@@ -8,8 +8,8 @@ use crate::api_error::ApiError;
 use crate::auth::middleware::ClaimsExt;
 use crate::contract_errors::{self, ContractError, RecoveryClass};
 use crate::models::{
-    DepositRequest, PaginatedResponse, PaginationParams, TransactionResponse, TransactionStatus,
-    TransactionType, WalletResponse, WithdrawalRequest,
+    DepositRequest, HistoryCursor, PaginatedResponse, PaginationParams, TransactionResponse,
+    TransactionStatus, TransactionType, WalletResponse, WithdrawalRequest,
 };
 use crate::service::WalletService;
 
@@ -79,13 +79,27 @@ pub async fn get_transaction_history(
         .ok_or_else(|| ApiError::unauthorized("User not authenticated"))?;
 
     let limit = query.resolved_limit();
-    let offset = query.sql_offset();
 
     let service = WalletService::new(pool.get_ref().clone().into(), None);
-    let (transactions, total) = service
-        .get_transaction_history_paginated(user_id, limit, offset)
-        .await
-        .map_err(|e| map_service_error(&e, "get_transaction_history"))?;
+
+    // Cursor mode (issue #447): keyset paging bounded on `(created_at, id)`,
+    // so a resumed wallet history tolerates newly inserted or deleted rows
+    // without duplicating entries. Malformed cursors answer 400 with the
+    // parser's actionable message rather than silently rewinding the feed.
+    let (transactions, total, next_cursor) = if let Some(raw_cursor) = query.cursor.as_deref() {
+        let cursor = HistoryCursor::parse(raw_cursor).map_err(ApiError::bad_request)?;
+        service
+            .get_transaction_history_cursor(user_id, limit, Some(&cursor))
+            .await
+            .map_err(|e| map_service_error(&e, "get_transaction_history:cursor"))?
+    } else {
+        let offset = query.sql_offset();
+        let (rows, total) = service
+            .get_transaction_history_paginated(user_id, limit, offset)
+            .await
+            .map_err(|e| map_service_error(&e, "get_transaction_history"))?;
+        (rows, total, None)
+    };
 
     let data: Vec<TransactionResponse> = transactions
         .into_iter()
@@ -103,7 +117,9 @@ pub async fn get_transaction_history(
         })
         .collect();
 
-    Ok(HttpResponse::Ok().json(PaginatedResponse::new(data, total, &query)))
+    Ok(HttpResponse::Ok().json(
+        PaginatedResponse::new(data, total, &query).with_next_cursor(next_cursor.map(|c| c.encode())),
+    ))
 }
 
 pub async fn initiate_deposit(

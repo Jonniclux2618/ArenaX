@@ -11,4 +11,5 @@ export {
   shimmer,
   MotionCard,
   MotionButton,
+  useMotionVariant,
 } from "./MicroInteractions";

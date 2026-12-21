@@ -46,7 +46,9 @@ pub use matchmaker::{
     LeaveQueueResponse, MatchCandidate, MatchHistoryResponse, MatchmakingConfig,
     MatchmakingQueueResponse, MatchmakingStats, QueueEntry,
 };
-pub use pagination::{ApiResponse, PaginatedResponse, PaginationParams, DEFAULT_LIMIT, MAX_LIMIT};
+pub use pagination::{
+    ApiResponse, PaginatedResponse, PaginationParams, HistoryCursor, DEFAULT_LIMIT, MAX_LIMIT,
+};
 pub use reward_settlement::*;
 pub use social::*;
 pub use stellar_account::{

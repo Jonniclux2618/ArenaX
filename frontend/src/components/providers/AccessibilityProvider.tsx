@@ -11,10 +11,17 @@ import React, {
 } from "react";
 import { a11yAnalytics, announce, A11yAnalyticsEntry, A11yEventType } from "@/lib/accessibility";
 import {
-  MOTION_PREF_CHANGE_EVENT,
-  prefersReducedMotion,
-  readPersistedReducedMotionPref,
-} from "@/lib/motion";
+  AnnouncementKind,
+  AnnouncementRate,
+  LIVE_ANNOUNCEMENT_EVENT,
+  LIVE_ANNOUNCEMENT_KEY,
+  announcementBatchWindowMs,
+  normalizeAnnouncementRate,
+  readAnnouncementPreference,
+  shouldAnnounce,
+  summarizeStatusUpdates,
+  writeAnnouncementPreference,
+} from "@/lib/liveAnnouncements";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -33,8 +40,20 @@ export interface AccessibilityContextType {
   preferences: AccessibilityPreferences;
   /** Update one or more preferences (e.g. from AccessibilityOptions settings panel). */
   updatePreferences: (patch: Partial<AccessibilityPreferences>) => void;
-  /** Send a message to the global aria-live region. */
-  announce: (message: string, level?: "polite" | "assertive") => void;
+  /**
+   * Send a message to the global aria-live region (#443).
+   * Urgent (assertive) messages are announced immediately at every rate;
+   * polite messages are rate-gated and batched inside the rate's window.
+   */
+  announce: (
+    message: string,
+    level?: "polite" | "assertive",
+    kind?: AnnouncementKind,
+  ) => void;
+  /** Current live-announcement verbosity chosen by the user (#443). */
+  announcementRate: AnnouncementRate;
+  /** Persist a new live-announcement verbosity (#443). */
+  setAnnouncementRate: (rate: AnnouncementRate) => void;
   /** Track an accessibility event for analytics. */
   trackA11y: (type: A11yEventType, detail?: string) => void;
   /** All tracked events in the current session. */
@@ -59,6 +78,37 @@ export function AccessibilityProvider({ children }: { children: ReactNode }) {
 
   const [a11yEvents, setA11yEvents] = useState<A11yAnalyticsEntry[]>([]);
   const keyboardRef = useRef(false);
+
+  // ── User-controlled live-announcement rate (#443) ────────────────────────
+
+  const [announcementRate, setAnnouncementRateState] = useState<AnnouncementRate>("standard");
+
+  useEffect(() => {
+    setAnnouncementRateState(normalizeAnnouncementRate(readAnnouncementPreference()?.rate));
+  }, []);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<{ rate?: string } | null>).detail;
+      setAnnouncementRateState(normalizeAnnouncementRate(detail?.rate));
+    };
+    window.addEventListener(LIVE_ANNOUNCEMENT_EVENT, handler as EventListener);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === LIVE_ANNOUNCEMENT_KEY) {
+        setAnnouncementRateState(normalizeAnnouncementRate(readAnnouncementPreference()?.rate));
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(LIVE_ANNOUNCEMENT_EVENT, handler as EventListener);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const setAnnouncementRate = useCallback((rate: AnnouncementRate) => {
+    writeAnnouncementPreference(rate);
+    setAnnouncementRateState(rate);
+  }, []);
 
   // ── Detect OS-level media queries ─────────────────────────────────────────
 
@@ -202,10 +252,38 @@ export function AccessibilityProvider({ children }: { children: ReactNode }) {
     setA11yEvents(a11yAnalytics.getEvents());
   }, []);
 
+  // #443: polite announcements queue inside the rate's batching window so
+  // noisy live updates collapse into one screen-reader utterance. Urgent
+  // messages bypass the queue and are announced immediately.
+  const politeQueueRef = useRef<string[]>([]);
+  const rateRef = useRef<AnnouncementRate>(announcementRate);
+  rateRef.current = announcementRate;
+
+  useEffect(() => {
+    const flush = () => {
+      const batch = politeQueueRef.current;
+      politeQueueRef.current = [];
+      const summary = summarizeStatusUpdates(batch);
+      if (summary) {
+        announce(summary, "polite");
+        trackA11y("screen_reader_announced", summary.slice(0, 80));
+      }
+    };
+    const timer = setInterval(flush, announcementBatchWindowMs(announcementRate));
+    return () => {
+      clearInterval(timer);
+    };
+  }, [announcementRate, trackA11y]);
+
   const announceMessage = useCallback(
-    (message: string, level: "polite" | "assertive" = "polite") => {
-      announce(message, level);
-      trackA11y("screen_reader_announced", message.slice(0, 80));
+    (message: string, level: "polite" | "assertive" = "polite", kind: AnnouncementKind = "status") => {
+      if (level === "assertive" || kind === "urgent") {
+        announce(message, "assertive");
+        trackA11y("screen_reader_announced", message.slice(0, 80));
+        return;
+      }
+      if (!shouldAnnounce(kind, rateRef.current)) return;
+      politeQueueRef.current = [...politeQueueRef.current, message];
     },
     [trackA11y],
   );
@@ -216,6 +294,8 @@ export function AccessibilityProvider({ children }: { children: ReactNode }) {
         preferences,
         updatePreferences,
         announce: announceMessage,
+        announcementRate,
+        setAnnouncementRate,
         trackA11y,
         a11yEvents,
       }}

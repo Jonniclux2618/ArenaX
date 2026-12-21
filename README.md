@@ -104,6 +104,42 @@ CI runs a small set of smoke scenarios with reviewed bounds. A smoke run fails w
 
 Maintainers update assumptions by editing the checked-in scenario inputs and the reviewed bounds, then re-running the simulation and attaching the report to the change. Simulation results inform review; they do not replace audits, monitoring, or on-chain invariants.
 
+## Game-Studio Integration Onboarding Kit
+
+This kit is the authoritative contract for studios integrating a game with ArenaX. The **ArenaX Integrations team** owns the integration API, adapter contract, and callback signing keys; studios own their adapter implementation and game-side state.
+
+### Ownership and Data/API Contract
+
+- **Owner:** ArenaX Integrations team owns the registration API, adapter contract, and signing key lifecycle. Studios own their adapter and game backend.
+- **Registration API:** `POST /v1/studios/register` creates a studio record and returns a `studioId` plus a one-time `adapterSecret`. Registration is idempotent on the client-supplied `Idempotency-Key`; replaying the same key returns the original response and never issues a second secret.
+- **Adapter contract:** a studio adapter exposes `POST /v1/adapter/events` (ArenaX → studio) and `POST /v1/adapter/health` (studio → ArenaX). Event payloads carry `eventId`, `type`, `occurredAt` (RFC 3339 UTC), and `data`. Adapters must treat `eventId` as the idempotency key and acknowledge with `2xx` only after durable persistence.
+- **Compatibility:** the adapter contract is versioned via the `X-ArenaX-Contract-Version` header. ArenaX supports the current and previous minor versions; breaking changes ship as a new major version with a documented sunset window (see the deprecation policy above).
+
+### Lifecycle Transitions
+
+A studio integration moves through explicit states: `registered` → `sandbox` → `certified` → `production`, with `suspended` reachable from any state and `deprecated` reachable from `production`. Transitions are recorded with an actor, timestamp, and reason so operators can audit how an integration reached its current state. Invalid transitions (e.g. `registered` → `production`) are rejected with a typed error naming the current and requested states.
+
+### Authorization and Privacy Boundaries
+
+- Every adapter callback is authenticated with an HMAC-SHA256 signature over the raw request body using the studio's `adapterSecret`, sent in `X-ArenaX-Signature` as `t=<unix>,v1=<hex>`. Requests with a missing, malformed, or stale (`> 5 minutes` skew) signature are rejected with `401` and a typed error code.
+- Secrets are never logged or returned after registration; only a key fingerprint is exposed in diagnostics.
+- Adapter payloads carry only the minimum identifiers needed for the event; studios must not forward personal data back to ArenaX beyond the documented fields.
+- Repeated event delivery is safe: adapters deduplicate on `eventId`, and ArenaX retries with exponential backoff and a dead-letter path after the configured attempt limit.
+
+### Local Test Harness and Sandbox Setup
+
+- A local harness replays signed sample events against a studio adapter, including duplicate-delivery, stale-signature, and failure cases, so studios can validate idempotency and error handling before requesting sandbox access.
+- Sandbox credentials are issued per studio with a distinct `sandbox` signing key; sandbox traffic never reaches production ledgers. Sandbox resets are explicit and audited.
+
+### Certification Checklist
+
+Before production cutover a studio must demonstrate: signature verification on all callbacks, idempotent handling of duplicate `eventId`s, explicit handling of `4xx`/`5xx` and retry exhaustion, health endpoint reporting, and no secrets in logs. Certification results are recorded against the studio record.
+
+### Support Escalation and Production Cutover
+
+- **Escalation:** studios raise integration incidents through the ArenaX support channel with their `studioId` and correlation IDs; ArenaX Integrations triages signing, delivery, and contract issues, and escalates platform outages to on-call.
+- **Cutover:** production cutover requires a certified integration, a rotated production signing key, and a documented rollback plan. Cutover and rollback are audited lifecycle transitions, and telemetry records transition outcomes without logging secrets or personal data.
+
 ## Handsoff notes
 
 ## Contributing
@@ -121,16 +157,14 @@ Keep changes surgical and inside the scope of the assigned issue. Do not install
 <!-- handsoff-issue-169 -->
 - #169: Build retry and dead-letter controls for background jobs
 
-## Handsoff notes
+<!-- handsoff-issue-368 -->
+- #368: Add club policy version acceptance records
 
-<!-- handsoff-issue-444 -->
-- #444: Keyboard-operable bracket seeding administration — drag-free editor flow plus `PUT /api/tournaments/{id}/seeding` (see `docs/tournament_seeding.md`)
+<!-- handsoff-issue-369 -->
+- #369: Implement versioned player quests with deterministic progress
 
-<!-- handsoff-issue-445 -->
-- #445: Unified notification preference center by channel — `GET/PUT /api/notifications/preferences` honoured by in-app, push and email producers (see `docs/notifications-preferences.md`)
+<!-- handsoff-issue-370 -->
+- #370: Add season-pass progression with auditable reward claims
 
-<!-- handsoff-issue-446 -->
-- #446: User-controlled reduced motion across game surfaces — unified persisted+system motion resolver and motion token policy (see `frontend/ACCESSIBILITY.md`)
-
-<!-- handsoff-issue-447 -->
-- #447: Resumable large-history views with stable cursor pagination — wallet, reputation and notification feeds (see `docs/history-pagination.md`)
+<!-- handsoff-issue-371 -->
+- #371: Create a player progression ledger for earned unlocks

@@ -98,7 +98,40 @@ def load_owner_map(path: Path) -> dict:
     allowlist = data.get("cross_service_read_allowlist", [])
     if not isinstance(owners, dict) or not isinstance(allowlist, list):
         raise ValueError("owner map must contain 'owners' and 'cross_service_read_allowlist'")
-    return {"owners": owners, "allowlist": allowlist}
+    # Optional per-prefix ownership rules. Each entry maps a route prefix (e.g.
+    # "/api/v1/clubs") to the single service that owns every route beneath it.
+    # This lets a feature area declare its ownership boundary once instead of
+    # enumerating every method/path pair, while still failing closed on
+    # conflicting or missing declarations.
+    prefix_owners = data.get("prefix_owners", {})
+    if not isinstance(prefix_owners, dict):
+        raise ValueError("owner map 'prefix_owners' must be an object")
+    normalized_prefixes = {}
+    for prefix, owner in prefix_owners.items():
+        norm = normalize_path(prefix)
+        owner_name = owner_key(owner)
+        if not owner_name:
+            raise ValueError(f"prefix owner entry has no owner: {prefix!r}")
+        if norm in normalized_prefixes and normalized_prefixes[norm] != owner_name:
+            raise ValueError(f"conflicting prefix owner entries for {norm!r}")
+        normalized_prefixes[norm] = owner_name
+    return {
+        "owners": owners,
+        "allowlist": allowlist,
+        "prefix_owners": normalized_prefixes,
+    }
+
+
+def prefix_owner_for(path: str, prefix_owners: dict[str, str]) -> str | None:
+    """Return the owner for the most specific prefix matching ``path``."""
+    best_prefix = None
+    best_owner = None
+    for prefix, owner in prefix_owners.items():
+        if path == prefix or path.startswith(prefix.rstrip("/") + "/"):
+            if best_prefix is None or len(prefix) > len(best_prefix):
+                best_prefix = prefix
+                best_owner = owner
+    return best_owner
 
 
 def owner_key(owner: object) -> str:
@@ -110,6 +143,7 @@ def owner_key(owner: object) -> str:
 def validate(registrations: list[tuple[str, str, str]], owner_map: dict) -> list[str]:
     owners = owner_map["owners"]
     allowlist = set(owner_map["allowlist"])
+    prefix_owners = owner_map.get("prefix_owners", {})
     owners_by_route = defaultdict(list)
 
     for service_route, owner in owners.items():
@@ -131,6 +165,9 @@ def validate(registrations: list[tuple[str, str, str]], owner_map: dict) -> list
         if len(matched_owners) > 1:
             problems.append(f"DUPLICATE OWNER MAP ENTRIES: {entry}; relevant owners: {matched_owners}")
         if not matched_owners:
+            prefix_owner = prefix_owner_for(path, prefix_owners)
+            if prefix_owner:
+                continue
             if entry in allowlist:
                 continue
             problems.append(f"UNOWNED ROUTE: {entry}; no owner-map entry; source={sorted(sources)}")
@@ -138,6 +175,13 @@ def validate(registrations: list[tuple[str, str, str]], owner_map: dict) -> list
             owner = matched_owners[0]
             if not owner:
                 problems.append(f"UNOWNED ROUTE: {entry}; owner-map entry has no owner")
+            else:
+                prefix_owner = prefix_owner_for(path, prefix_owners)
+                if prefix_owner and prefix_owner != owner:
+                    problems.append(
+                        f"OWNER CONFLICT: {entry}; owner-map entry says {owner!r} "
+                        f"but prefix owner says {prefix_owner!r}"
+                    )
 
     # Detect two live registrations that resolve to the same route but no owner entry.
     for route, sources in sorted(route_sources.items(), key=lambda item: (item[0][1], item[0][0])):
@@ -159,6 +203,7 @@ def main() -> int:
         owner_map = load_owner_map(owner_path)
         registrations = extract_typescript(root) + extract_rust(root)
         problems = validate(registrations, owner_map)
+        problems.extend(check_club_routes(registrations, owner_map))
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"ROUTE INVENTORY CHECK FAILED: {exc}", file=sys.stderr)
         return 1
@@ -171,6 +216,45 @@ def main() -> int:
 
     print(f"Route inventory check passed: {len(registrations)} registered routes checked")
     return 0
+
+
+def check_club_routes(registrations: list[tuple[str, str, str]], owner_map: dict) -> list[str]:
+    """Ensure club feature routes are owned by the canonical club service.
+
+    The club feature area (events, activity summaries, announcements, appeals)
+    must be owned by a single service boundary so authorization and privacy
+    rules are enforced in one place. This check fails closed if a club route
+    is registered without a matching owner-map entry or prefix rule.
+    """
+    club_prefix = "/api/v1/clubs"
+    owners = owner_map["owners"]
+    prefix_owners = owner_map.get("prefix_owners", {})
+    allowlist = set(owner_map["allowlist"])
+
+    owners_by_route = {}
+    for service_route, owner in owners.items():
+        parts = service_route.split(" ", 1)
+        if len(parts) != 2:
+            continue
+        method, path = parts[0].upper(), normalize_path(parts[1])
+        owners_by_route[(method, path)] = owner_key(owner)
+
+    problems = []
+    for method, path, source in registrations:
+        norm = normalize_path(path)
+        if not (norm == club_prefix or norm.startswith(club_prefix + "/")):
+            continue
+        entry = f"{method} {norm}"
+        owner = owners_by_route.get((method, norm))
+        if owner is None:
+            owner = prefix_owner_for(norm, prefix_owners)
+        if owner is None:
+            if entry in allowlist:
+                continue
+            problems.append(
+                f"UNOWNED CLUB ROUTE: {entry}; club routes must be owned by the club service; source={source}"
+            )
+    return problems
 
 
 if __name__ == "__main__":

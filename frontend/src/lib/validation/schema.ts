@@ -265,3 +265,253 @@ export function groupZodErrors(error: z.ZodError): Record<string, string[]> {
   }
   return grouped;
 }
+
+// ─── Club domain schemas ──────────────────────────────────────────────────────
+//
+// Shared frontend/backend contracts for club events, announcements and
+// membership appeals. Keep these aligned with the backend route inventory;
+// bump `version` on any breaking shape change and document the migration.
+
+/** Maximum number of attendees a club event may declare. */
+export const CLUB_EVENT_MAX_CAPACITY = 10_000;
+/** Maximum length of a club event title. */
+export const CLUB_EVENT_TITLE_MAX_LENGTH = 120;
+/** Maximum length of a club announcement body. */
+export const CLUB_ANNOUNCEMENT_BODY_MAX_LENGTH = 4_000;
+/** Maximum length of a membership appeal statement. */
+export const CLUB_APPEAL_STATEMENT_MAX_LENGTH = 2_000;
+
+/**
+ * Validates that a string is a well-formed IANA timezone identifier
+ * (e.g. "Europe/Berlin", "America/New_York", "UTC").
+ */
+export function isValidIanaTimezone(value: string): boolean {
+  if (!value || value.trim() !== value) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const ianaTimezone = z
+  .string()
+  .min(1, "Timezone is required")
+  .max(64, "Timezone is too long")
+  .refine(isValidIanaTimezone, "Enter a valid IANA timezone (e.g. Europe/Berlin)");
+
+const isoDateTime = z
+  .string()
+  .datetime({ offset: true, message: "Enter a valid ISO-8601 date-time with offset" });
+
+/** RSVP states a member can hold for a club event. */
+export const clubEventRsvpStateSchema = z.enum([
+  "going",
+  "maybe",
+  "declined",
+  "waitlisted",
+]);
+
+export type ClubEventRsvpState = z.infer<typeof clubEventRsvpStateSchema>;
+
+/** Lifecycle states of a club event. */
+export const clubEventStatusSchema = z.enum([
+  "draft",
+  "published",
+  "cancelled",
+  "completed",
+]);
+
+export type ClubEventStatus = z.infer<typeof clubEventStatusSchema>;
+
+const clubEventBaseShape = {
+  title: z
+    .string()
+    .trim()
+    .min(1, "Title is required")
+    .max(CLUB_EVENT_TITLE_MAX_LENGTH, "Title is too long"),
+  description: z.string().trim().max(2_000, "Description is too long").optional(),
+  timezone: ianaTimezone,
+  startsAt: isoDateTime,
+  endsAt: isoDateTime,
+  capacity: z
+    .number()
+    .int("Capacity must be a whole number")
+    .min(1, "Capacity must be at least 1")
+    .max(CLUB_EVENT_MAX_CAPACITY, `Capacity must be at most ${CLUB_EVENT_MAX_CAPACITY}`)
+    .nullable()
+    .optional(),
+  location: z.string().trim().max(200, "Location is too long").optional(),
+};
+
+function refineEventTimeRange(
+  value: { startsAt: string; endsAt: string },
+  ctx: z.RefinementCtx,
+): void {
+  const start = Date.parse(value.startsAt);
+  const end = Date.parse(value.endsAt);
+  if (Number.isNaN(start) || Number.isNaN(end)) return;
+  if (end <= start) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["endsAt"],
+      message: "End time must be after start time",
+    });
+  }
+}
+
+/** Payload for creating a club event. */
+export const clubEventCreateSchema = defineSchemaWithRefinements(
+  "club.event.create",
+  clubEventBaseShape,
+  (schema) => schema.superRefine(refineEventTimeRange),
+  {
+    description: "Create a club-hosted event with explicit timezone and capacity",
+    version: 1,
+    tags: ["club", "events"],
+  },
+);
+
+/** Payload for updating a club event (all fields optional, but time range still validated). */
+export const clubEventUpdateSchema = defineSchemaWithRefinements(
+  "club.event.update",
+  {
+    title: clubEventBaseShape.title.optional(),
+    description: clubEventBaseShape.description,
+    timezone: ianaTimezone.optional(),
+    startsAt: isoDateTime.optional(),
+    endsAt: isoDateTime.optional(),
+    capacity: clubEventBaseShape.capacity,
+    location: clubEventBaseShape.location,
+  },
+  (schema) =>
+    schema.superRefine((value, ctx) => {
+      if (value.startsAt && value.endsAt) {
+        refineEventTimeRange(
+          { startsAt: value.startsAt, endsAt: value.endsAt },
+          ctx,
+        );
+      }
+    }),
+  {
+    description: "Update a club-hosted event",
+    version: 1,
+    tags: ["club", "events"],
+  },
+);
+
+/** Payload for submitting or changing an RSVP. */
+export const clubEventRsvpSchema = defineSchema(
+  "club.event.rsvp",
+  {
+    eventId: z.string().min(1, "Event id is required"),
+    state: clubEventRsvpStateSchema,
+  },
+  {
+    description: "RSVP state for a club event",
+    version: 1,
+    tags: ["club", "events"],
+  },
+);
+
+/** Payload for publishing a club announcement. */
+export const clubAnnouncementPublishSchema = defineSchemaWithRefinements(
+  "club.announcement.publish",
+  {
+    title: z
+      .string()
+      .trim()
+      .min(1, "Title is required")
+      .max(CLUB_EVENT_TITLE_MAX_LENGTH, "Title is too long"),
+    body: z
+      .string()
+      .trim()
+      .min(1, "Body is required")
+      .max(
+        CLUB_ANNOUNCEMENT_BODY_MAX_LENGTH,
+        `Body must be at most ${CLUB_ANNOUNCEMENT_BODY_MAX_LENGTH} characters`,
+      ),
+    expiresAt: isoDateTime.nullable().optional(),
+    requiresAcknowledgement: z.boolean().optional().default(false),
+  },
+  (schema) =>
+    schema.superRefine((value, ctx) => {
+      if (value.expiresAt) {
+        const expires = Date.parse(value.expiresAt);
+        if (!Number.isNaN(expires) && expires <= Date.now()) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["expiresAt"],
+            message: "Expiry must be in the future",
+          });
+        }
+      }
+    }),
+  {
+    description: "Publish a role-gated club announcement",
+    version: 1,
+    tags: ["club", "announcements"],
+  },
+);
+
+/** Payload for acknowledging a club announcement. */
+export const clubAnnouncementAckSchema = defineSchema(
+  "club.announcement.ack",
+  {
+    announcementId: z.string().min(1, "Announcement id is required"),
+  },
+  {
+    description: "Acknowledge a club announcement",
+    version: 1,
+    tags: ["club", "announcements"],
+  },
+);
+
+/** Payload for submitting a club membership appeal. */
+export const clubMembershipAppealSubmitSchema = defineSchema(
+  "club.membership.appeal.submit",
+  {
+    clubId: z.string().min(1, "Club id is required"),
+    denialId: z.string().min(1, "Denial reference is required"),
+    statement: z
+      .string()
+      .trim()
+      .min(10, "Please provide at least 10 characters of context")
+      .max(
+        CLUB_APPEAL_STATEMENT_MAX_LENGTH,
+        `Statement must be at most ${CLUB_APPEAL_STATEMENT_MAX_LENGTH} characters`,
+      ),
+  },
+  {
+    description: "Submit a membership appeal for a prior denial",
+    version: 1,
+    tags: ["club", "membership", "appeals"],
+  },
+);
+
+/** Decision values a reviewer can record for an appeal. */
+export const clubMembershipAppealDecisionSchema = z.enum(["approved", "rejected"]);
+
+export type ClubMembershipAppealDecision = z.infer<
+  typeof clubMembershipAppealDecisionSchema
+>;
+
+/** Payload for reviewing a club membership appeal. */
+export const clubMembershipAppealReviewSchema = defineSchema(
+  "club.membership.appeal.review",
+  {
+    appealId: z.string().min(1, "Appeal id is required"),
+    decision: clubMembershipAppealDecisionSchema,
+    rationale: z
+      .string()
+      .trim()
+      .min(1, "A rationale is required")
+      .max(1_000, "Rationale is too long"),
+  },
+  {
+    description: "Record a reviewer decision on a membership appeal",
+    version: 1,
+    tags: ["club", "membership", "appeals"],
+  },
+);

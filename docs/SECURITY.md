@@ -40,6 +40,77 @@ authorize a recovery may appeal through the maintainer private reporting
 channel and should leave the cooling period in place until the case is
 reviewed.
 
+## Club activity summaries
+
+Club activity summaries are owned by the backend activity service and are
+generated from the same privacy rules that govern direct club views. Privacy
+filtering is applied **before** aggregation, never after:
+
+- Blocked and muted relationships, consent settings, and club/event visibility
+  are evaluated per viewer at the service boundary. Aggregates are computed
+  only over the records that survive those filters.
+- Hidden members and private events must never be inferable from aggregate
+  endpoints. Counts, totals, and derived metrics are computed from the filtered
+  set so that a viewer cannot detect the existence of a hidden member or a
+  private event by comparing totals.
+- Aggregate responses are viewer-scoped and must not be cached or shared across
+  viewers. A request from an unauthorized or non-member viewer returns an
+  explicit authorization outcome rather than an empty or partial summary.
+- Repeated requests are safe and idempotent; stale or out-of-range cursors
+  return an explicit, actionable error instead of silently returning partial
+  data.
+
+Operator diagnostics expose aggregate generation failures, filter-rule
+mismatches, and authorization denials without logging member identities or
+private-event details. Rollout is gated behind the activity-summary feature
+flag; disabling the flag falls back to the previous club view without data
+migration. Recovery: if a summary is suspected of leaking data, disable the
+flag, invalidate viewer-scoped caches, and audit the affected generation jobs.
+
+## Club announcements and acknowledgements
+
+Club announcements are owned by the backend club service and gated by club
+role. Delivery status is tracked per recipient, but **acknowledgements are
+opt-in and read receipts are off by default**:
+
+- Announcement authors and club moderators can see delivery status; they
+  cannot see acknowledgement state unless the announcement explicitly enables
+  acknowledgements and the recipient has opted in.
+- Acknowledgement preferences are per user and accessible; opting out never
+  blocks delivery of required club notices.
+- Expired announcements are no longer delivered or actionable, and late
+  acknowledgement attempts return an explicit stale/expired outcome.
+- Announcement creation and acknowledgement writes are idempotent on their
+  request keys so retries do not duplicate delivery or acknowledgement state.
+
+Operator diagnostics report delivery failures and expired-announcement
+cleanup without logging announcement bodies or recipient lists. Rollout is
+additive: existing announcements default to acknowledgements disabled, and
+disabling the feature flag stops new acknowledgement collection while
+preserving recorded state.
+
+## Club membership appeals
+
+Membership denials and appeals are recorded as separate states owned by the
+backend membership service. Appeal evidence access is limited to reviewers
+assigned to the appeal, and the original decision-maker cannot be the sole
+reviewer of an appeal against their own decision:
+
+- Only assigned reviewers can read appeal evidence; other moderators and the
+  appellant receive an explicit authorization outcome.
+- An appeal requires a reviewer other than the original decision-maker. If no
+  eligible reviewer exists, the appeal remains pending with an explicit
+  operator-visible diagnostic rather than being auto-resolved.
+- Appeal state transitions are idempotent and reject stale transitions with an
+  explicit conflict outcome.
+
+Operator diagnostics expose pending appeals without eligible reviewers and
+failed transition attempts without logging evidence contents. Rollout is
+additive: existing denials remain valid, and appeals are enabled per club via
+the feature flag. Recovery: if reviewer assignment is compromised, reassign
+the appeal to an eligible reviewer and record the reassignment in the audit
+trail.
+
 ## Contributor guidance
 
 When adding or changing code that emits security notifications:

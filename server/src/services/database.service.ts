@@ -32,6 +32,9 @@ export type DatabaseTransactionClient = Pick<
     | 'tournamentParticipant'
     | 'tournamentMatch'
     | 'tournamentRegistration'
+    | 'club'
+    | 'clubMembership'
+    | 'clubAuditEvent'
     | 'gameSession'
     | 'gameSessionPlayer'
     | 'gameSessionAction'
@@ -43,7 +46,10 @@ export type DatabaseTransactionClient = Pick<
 >;
 
 export interface DatabaseClient extends DatabaseTransactionClient {
-    $transaction<T>(fn: (tx: DatabaseTransactionClient) => Promise<T>): Promise<T>;
+    $transaction<T>(
+        fn: (tx: DatabaseTransactionClient) => Promise<T>,
+        options?: { isolationLevel?: 'Serializable' | 'RepeatableRead' | 'ReadCommitted' | 'ReadUncommitted' }
+    ): Promise<T>;
     $disconnect(): Promise<void>;
     $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: any[]): Promise<T>;
     $use(cb: (params: any, next: (params: any) => Promise<any>) => Promise<any>): void;

@@ -2,8 +2,14 @@ use crate::{
     api_error::ApiError,
     auth::middleware::ClaimsExt,
     service::analytics_governance::{
-        AnalyticsGovernanceService, DatasetContractInput, QualityEventInput,
-        QualityThresholdInput, RetentionExceptionInput,
+        AnalyticsGovernanceService, DatasetContractInput, QualityEventInput, QualityThresholdInput,
+        RetentionExceptionInput,
+    },
+    service::analytics_retention_tiers::{
+        AnalyticsRetentionTierService, RetentionTierInput, TieredPurgeRequest,
+    },
+    service::analytics_synthetic_data::{
+        AnalyticsSyntheticDataService, SyntheticDatasetInput,
     },
 };
 use actix_web::{web, HttpRequest, HttpResponse};
@@ -33,6 +39,23 @@ pub struct RetentionPurgeRequest {
 #[derive(Debug, Deserialize)]
 pub struct ReviewExceptionRequest {
     pub approve: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyntheticGenerateRequest {
+    pub dataset_name: String,
+    pub seed: i64,
+    pub record_count: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PurgeProofQuery {
+    pub dataset_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyntheticRunQuery {
+    pub dataset_name: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -218,6 +241,325 @@ pub async fn list_retention_runs(
     Ok(HttpResponse::Ok().json(service.list_retention_runs().await?))
 }
 
+// #440 governed synthetic datasets for analytics development
+pub async fn put_synthetic_dataset(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<SyntheticDatasetInput>,
+) -> Result<HttpResponse, ApiError> {
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    service
+        .register_dataset(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn list_synthetic_datasets(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    Ok(HttpResponse::Ok().json(service.list_datasets().await?))
+}
+
+pub async fn generate_synthetic_dataset(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<SyntheticGenerateRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    let result = service
+        .generate(
+            &body.dataset_name,
+            body.seed,
+            body.record_count,
+            admin_id(&request)?,
+        )
+        .await?;
+    let status = if result.reused {
+        actix_web::http::StatusCode::OK
+    } else {
+        actix_web::http::StatusCode::CREATED
+    };
+    Ok(HttpResponse::build(status).json(result))
+}
+
+pub async fn list_synthetic_runs(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<SyntheticRunQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    Ok(HttpResponse::Ok().json(
+        service
+            .list_runs(query.dataset_name.as_deref())
+            .await?,
+    ))
+}
+
+pub async fn purge_synthetic_dataset(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    path: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsSyntheticDataService::new(db.get_ref().clone());
+    let deleted = service.purge_dataset(&path.into_inner()).await?;
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "deleted_records": deleted })))
+}
+
+// #441 retention tiers for raw, derived, and aggregate data
+pub async fn put_retention_tier(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<RetentionTierInput>,
+) -> Result<HttpResponse, ApiError> {
+    let service = AnalyticsRetentionTierService::new(db.get_ref().clone());
+    service
+        .upsert_tier_policy(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+
+pub async fn list_retention_tiers(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsRetentionTierService::new(db.get_ref().clone());
+    Ok(HttpResponse::Ok().json(service.list_tier_policies().await?))
+}
+
+pub async fn run_tiered_purge(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<TieredPurgeRequest>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsRetentionTierService::new(db.get_ref().clone());
+    let results = service
+        .run_tiered_purge(&body.dataset_name, body.dry_run, body.batch_limit)
+        .await?;
+    let any_incomplete = results.iter().any(|result| result.status == "incomplete");
+    let status = if any_incomplete {
+        actix_web::http::StatusCode::CONFLICT
+    } else {
+        actix_web::http::StatusCode::OK
+    };
+    Ok(HttpResponse::build(status).json(results))
+}
+
+pub async fn list_purge_proofs(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<PurgeProofQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let service = AnalyticsRetentionTierService::new(db.get_ref().clone());
+    Ok(HttpResponse::Ok().json(
+        service
+            .list_purge_proofs(query.dataset_name.as_deref())
+            .await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ScorecardQuery {
+    pub entity_name: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct ScorecardComputeRequest {
+    pub entity_name: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct MetricLineageQuery {
+    pub metric_name: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct FeatureListQuery {
+    pub model_name: String,
+}
+#[derive(Debug, Deserialize)]
+pub struct EventTimeEvaluateQuery {
+    pub dataset_name: String,
+    pub event_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub async fn put_event_time_policy(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::EventTimePolicyInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    svc.upsert_event_time_policy(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+pub async fn list_event_time_policies(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_event_time_policies().await?))
+}
+pub async fn get_event_time_policy(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    path: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.get_event_time_policy(&path.into_inner()).await?))
+}
+pub async fn evaluate_event_time(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<EventTimeEvaluateQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(
+        svc.evaluate_event_time(&query.dataset_name, query.event_at, chrono::Utc::now())
+            .await?,
+    ))
+}
+pub async fn upsert_scorecard_threshold(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::ScorecardThresholdInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    svc.upsert_scorecard_threshold(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+pub async fn list_scorecard_thresholds(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_scorecard_thresholds().await?))
+}
+pub async fn compute_scorecard(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<ScorecardComputeRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(
+        svc.compute_scorecard(&body.entity_name, admin_id(&request)?)
+            .await?,
+    ))
+}
+pub async fn list_scorecards(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<ScorecardQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_scorecards(&query.entity_name).await?))
+}
+pub async fn upsert_metric_lineage(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::MetricLineageInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    svc.upsert_metric_lineage(&body, admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+pub async fn list_metric_lineage(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_metric_lineage().await?))
+}
+pub async fn get_metric_lineage(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<MetricLineageQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.get_metric_lineage(&query.metric_name).await?))
+}
+pub async fn create_feature_definition(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::FeatureDefinitionInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Created().json(
+        svc.create_feature_definition(&body, admin_id(&request)?)
+            .await?,
+    ))
+}
+pub async fn approve_feature_definition(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    id: web::Path<Uuid>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    svc.approve_feature_definition(id.into_inner(), admin_id(&request)?)
+        .await?;
+    Ok(HttpResponse::NoContent().finish())
+}
+pub async fn list_feature_definitions(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    query: web::Query<FeatureListQuery>,
+) -> Result<HttpResponse, ApiError> {
+    admin_id(&request)?;
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.list_feature_definitions(&query.model_name).await?))
+}
+pub async fn compute_feature(
+    db: web::Data<sqlx::PgPool>,
+    request: HttpRequest,
+    body: web::Json<crate::service::analytics_data_governance::FeatureComputeInput>,
+) -> Result<HttpResponse, ApiError> {
+    let svc = crate::service::analytics_data_governance::AnalyticsDataGovernanceService::new(
+        db.get_ref().clone(),
+    );
+    Ok(HttpResponse::Ok().json(svc.compute_feature(&body, admin_id(&request)?).await?))
+}
+
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/analytics/governance")
@@ -238,6 +580,78 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
             .route(
                 "/retention/exceptions/{exception_id}/review",
                 web::post().to(review_retention_exception),
+            )
+            // #432 event-time / late-arrival
+            .route(
+                "/event-time-policies",
+                web::get().to(list_event_time_policies),
+            )
+            .route("/event-time-policies", web::put().to(put_event_time_policy))
+            .route(
+                "/event-time-policies/evaluate",
+                web::get().to(evaluate_event_time),
+            )
+            .route(
+                "/event-time-policies/{dataset_name}",
+                web::get().to(get_event_time_policy),
+            )
+            // #433 quality scorecards
+            .route(
+                "/scorecards/thresholds",
+                web::get().to(list_scorecard_thresholds),
+            )
+            .route(
+                "/scorecards/thresholds",
+                web::put().to(upsert_scorecard_threshold),
+            )
+            .route("/scorecards/compute", web::post().to(compute_scorecard))
+            .route("/scorecards", web::get().to(list_scorecards))
+            // #434 metric lineage
+            .route("/lineage", web::get().to(list_metric_lineage))
+            .route("/lineage", web::put().to(upsert_metric_lineage))
+            .route("/lineage/metric", web::get().to(get_metric_lineage))
+            // #435 versioned feature computation
+            .route(
+                "/features/definitions",
+                web::get().to(list_feature_definitions),
+            )
+            .route(
+                "/features/definitions",
+                web::post().to(create_feature_definition),
+            )
+            .route(
+                "/features/definitions/{id}/approve",
+                web::post().to(approve_feature_definition),
+            )
+            .route("/features/compute", web::post().to(compute_feature))
+            // #440 governed synthetic datasets for analytics development
+            .route(
+                "/synthetic/datasets",
+                web::get().to(list_synthetic_datasets),
+            )
+            .route(
+                "/synthetic/datasets",
+                web::put().to(put_synthetic_dataset),
+            )
+            .route(
+                "/synthetic/generate",
+                web::post().to(generate_synthetic_dataset),
+            )
+            .route("/synthetic/runs", web::get().to(list_synthetic_runs))
+            .route(
+                "/synthetic/datasets/{dataset_name}",
+                web::delete().to(purge_synthetic_dataset),
+            )
+            // #441 retention tiers with automated purge proofs
+            .route("/retention/tiers", web::get().to(list_retention_tiers))
+            .route("/retention/tiers", web::put().to(put_retention_tier))
+            .route(
+                "/retention/tiers/purge",
+                web::post().to(run_tiered_purge),
+            )
+            .route(
+                "/retention/proofs",
+                web::get().to(list_purge_proofs),
             ),
     );
 }

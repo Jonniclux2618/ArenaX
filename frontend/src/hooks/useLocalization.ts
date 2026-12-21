@@ -7,9 +7,10 @@ export function useLocalization() {
 
   const formatDate = (
     date: Date | string | number,
-    options?: Intl.DateTimeFormatOptions
+    options?: Intl.DateTimeFormatOptions & { timeZone?: string }
   ) => {
     const d = new Date(date);
+    if (Number.isNaN(d.getTime())) return "Invalid date";
     return new Intl.DateTimeFormat(locale, {
       year: "numeric",
       month: "long",
@@ -20,9 +21,10 @@ export function useLocalization() {
 
   const formatTime = (
     date: Date | string | number,
-    options?: Intl.DateTimeFormatOptions
+    options?: Intl.DateTimeFormatOptions & { timeZone?: string }
   ) => {
     const d = new Date(date);
+    if (Number.isNaN(d.getTime())) return "Invalid date";
     return new Intl.DateTimeFormat(locale, {
       hour: "numeric",
       minute: "numeric",

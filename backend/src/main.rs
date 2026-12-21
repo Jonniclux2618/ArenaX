@@ -44,6 +44,7 @@ use crate::realtime::ws_broadcaster::{WsAddressBook, WsBroadcaster};
 use crate::service::matchmaker::{MatchmakerService, MatchmakingConfig, EloEngine};
 use crate::service::soroban_service::{NetworkConfig, SorobanService};
 use crate::service::tournament_service::TournamentService;
+use crate::service::tournament_operations_service::TournamentOperationsService;
 use crate::telemetry::init_telemetry;
 
 #[tokio::main]
@@ -171,6 +172,10 @@ async fn main() -> io::Result<()> {
             config.stellar.admin_secret.clone(),
         ),
     );
+    let tournament_operations_service = Arc::new(TournamentOperationsService::new(
+        db_pool.clone(),
+        tournament_service.clone(),
+    ));
 
     // MatchAuthorityService — handles the on-chain match lifecycle FSM.
     // The protocol signer secret is the Stellar admin key; the match
@@ -250,12 +255,18 @@ async fn main() -> io::Result<()> {
     {
         let retention_service =
             crate::service::analytics_governance::AnalyticsGovernanceService::new(db_pool.clone());
+        let tier_service =
+            crate::service::analytics_retention_tiers::AnalyticsRetentionTierService::new(db_pool.clone());
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
             loop {
                 interval.tick().await;
                 if let Err(error) = retention_service.run_due_purges().await {
                     tracing::error!(%error, "Scheduled analytics retention sweep failed");
+                }
+                // #441: tier-aware purges with automated completion proofs.
+                if let Err(error) = tier_service.run_due_tier_purges().await {
+                    tracing::error!(%error, "Scheduled tiered analytics retention sweep failed");
                 }
             }
         });
@@ -334,6 +345,7 @@ async fn main() -> io::Result<()> {
             .app_data(web::Data::new(matchmaker_service.clone()))
             .app_data(web::Data::new(elo_engine.clone()))
             .app_data(web::Data::new(tournament_service.clone()))
+            .app_data(web::Data::new(tournament_operations_service.clone()))
             // Match authority service + protocol signer for on-chain match lifecycle
             .app_data(web::Data::new(batch_service.clone()))
             .app_data(web::Data::new(notification_service.clone()))
@@ -466,6 +478,7 @@ async fn main() -> io::Result<()> {
                     )
                     .configure(crate::http::analytics_governance_handler::configure_routes)
                     // Tournament endpoints — full lifecycle
+                    .configure(crate::http::tournament_operations_handler::configure_routes)
                     .configure(crate::http::tournament_handler::configure_routes)
                     // User-scoped notification preference center — Issue #445
                     .configure(crate::http::notification_handler::configure)
@@ -531,6 +544,10 @@ async fn main() -> io::Result<()> {
                             .route("/{category}/stats", web::get().to(crate::http::leaderboard_handler::get_leaderboard_stats))
                         ),
                     )
+                    // Club endpoints — events/calendars (#360), announcements (#362),
+                    // membership appeals (#363). The club handler declares its own
+                    // `/api/clubs/...` scope, so it is registered at the app level
+                    // below (nesting it here would produce `/api/api/clubs/...`).
             // Registered at the app level, not inside the `/api` scope above:
             // both modules declare their own `/api/...` scope, so nesting them
             // would produce `/api/api/...`.
@@ -543,6 +560,8 @@ async fn main() -> io::Result<()> {
             .configure(crate::http::cache_handler::configure)
             // Audit log endpoints — Issue #863 / #1066
             .configure(crate::http::audit_handler::configure)
+            // Club events, announcements, and membership appeals — #360 / #362 / #363
+            .configure(crate::http::club_handler::configure)
             .configure(crate::realtime::user_ws::configure_ws_route)
     })
     .bind((config.server.host.clone(), config.server.port))?

@@ -1,13 +1,11 @@
 // Core models
 pub mod achievement;
-pub mod analytics;
 pub mod api_key;
 pub mod batch;
+pub mod club;
 pub mod dispute;
-pub mod experiment;
 pub mod idempotency;
 pub mod leaderboard;
-pub mod privacy_deletion;
 pub mod match_authority;
 pub mod match_models;
 pub mod matchmaker;
@@ -18,14 +16,12 @@ pub mod stellar_account;
 pub mod stellar_transaction;
 pub mod tournament;
 pub mod tournament_finance;
+pub mod tournament_operations;
 pub mod user;
 pub mod wallet;
 
 // Re-export commonly used types - explicit to avoid ambiguity
 pub use achievement::*;
-pub use analytics::{
-    AnalyticsEvent, AnalyticsEventRejection, IdentityLink, MetricCatalogEntry, QueryBudget,
-};
 // Explicit list (not `dispute::*`): `TicketStatus`/`CreateTicketRequest` are
 // deliberately distinct names from match_models' `DisputeStatus`/
 // `CreateDisputeRequest` to avoid a glob-export collision between the two
@@ -36,10 +32,8 @@ pub use dispute::{
     EscalationLevel, ListDisputesQuery, RejectDisputeRequest, ResolveDisputeRequest,
     ReviewDisputeAppealRequest, SubmitDisputeAppealRequest, TicketStatus,
 };
-pub use experiment::*;
 pub use idempotency::*;
 pub use leaderboard::*;
-pub use privacy_deletion::*;
 pub use match_authority::*;
 pub use match_models::{
     CreateDisputeRequest, DisputeListResponse, DisputeStatus, EloHistory, EloResponse,
@@ -65,12 +59,15 @@ pub use stellar_transaction::{
     StellarTransactionStatus, StellarTransactionType,
 };
 pub use tournament::{
-    BracketType, CreateTournamentRequest, JoinTournamentRequest, ParticipantStatus, PrizePool,
-    RoundStatus, RoundType, Tournament, TournamentListResponse, TournamentMatch,
-    TournamentParticipant, TournamentResponse, TournamentRound, TournamentStanding,
-    TournamentStatus, TournamentType, TournamentVisibility, UpdateTournamentRequest,
+    BracketType, CreateTournamentRequest, FieldDiff, JoinTournamentRequest, ParticipantStatus,
+    PrizePool, RoundStatus, RoundType, Tournament, TournamentChangePreview,
+    TournamentChangePreviewRequest, TournamentListResponse, TournamentMatch,
+    TournamentMatchStatus, TournamentParticipant, TournamentResponse, TournamentRound,
+    TournamentStanding, TournamentStatus, TournamentType, TournamentVisibility,
+    UpdateTournamentRequest,
 };
 pub use tournament_finance::*;
+pub use tournament_operations::*;
 pub use user::*;
 pub use wallet::{
     CreateWalletRequest, DepositRequest, PaymentMethod, PaymentProvider, Transaction,

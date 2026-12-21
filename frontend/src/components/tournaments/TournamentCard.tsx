@@ -6,7 +6,8 @@ import { Tournament, TournamentStatus } from "@/types/tournament";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { useTournamentPrefetch } from "@/hooks/useTournamentPrefetch";
-import { Users, Trophy, Clock, Zap } from "lucide-react";
+import { Users, Trophy, Clock, Zap, Circle, CheckCircle2, XCircle, PlayCircle, Lock } from "lucide-react";
+import { EventTime } from "@/components/common/EventTime";
 
 interface TournamentCardProps {
   tournament: Tournament;
@@ -14,37 +15,49 @@ interface TournamentCardProps {
 
 const statusConfig: Record<
   TournamentStatus,
-  { label: string; color: string; bgColor: string }
+  { label: string; color: string; bgColor: string; Icon: React.ComponentType<{ className?: string }>; shapeClass: string }
 > = {
   draft: {
     label: "Draft",
-    color: "text-gray-600",
+    color: "text-gray-700 dark:text-gray-200",
     bgColor: "bg-muted dark:bg-surface",
+    Icon: Circle,
+    shapeClass: "rounded-md border border-dashed border-current",
   },
   registration_open: {
     label: "Registration Open",
-    color: "text-success",
+    color: "text-green-800 dark:text-green-200",
     bgColor: "bg-success-muted dark:bg-success-muted",
+    Icon: CheckCircle2,
+    shapeClass: "rounded-full border border-current",
   },
   registration_closed: {
     label: "Registration Closed",
-    color: "text-orange-600",
+    color: "text-orange-800 dark:text-orange-200",
     bgColor: "bg-orange-100 dark:bg-orange-900",
+    Icon: Lock,
+    shapeClass: "rounded-md border border-current",
   },
   in_progress: {
     label: "Ongoing",
-    color: "text-primary",
+    color: "text-blue-800 dark:text-blue-200",
     bgColor: "bg-blue-100 dark:bg-info-muted",
+    Icon: PlayCircle,
+    shapeClass: "rounded-full border border-current",
   },
   completed: {
     label: "Completed",
-    color: "text-purple-600",
+    color: "text-purple-800 dark:text-purple-200",
     bgColor: "bg-purple-100 dark:bg-purple-900",
+    Icon: Trophy,
+    shapeClass: "rounded-md border border-current",
   },
   cancelled: {
     label: "Cancelled",
-    color: "text-destructive",
+    color: "text-red-800 dark:text-red-200",
     bgColor: "bg-destructive/10 dark:bg-destructive/20",
+    Icon: XCircle,
+    shapeClass: "rounded-md border border-current",
   },
 };
 
@@ -78,9 +91,12 @@ export function TournamentCard({ tournament }: TournamentCardProps) {
           </p>
         </div>
         <span
-          className={`ml-2 inline-flex items-center rounded-full px-3 py-1 text-xs font-medium whitespace-nowrap ${status.bgColor} ${status.color}`}
+          className={`ml-2 inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium whitespace-nowrap ${status.bgColor} ${status.color} ${status.shapeClass}`}
+          aria-label={`Status: ${status.label}`}
+          data-status={tournament.status}
         >
-          {status.label}
+          <status.Icon className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{status.label}</span>
         </span>
       </div>
 
@@ -123,10 +139,7 @@ export function TournamentCard({ tournament }: TournamentCardProps) {
             <div>
               <p className="text-xs text-muted-foreground">Starts</p>
               <p className="text-sm font-semibold text-foreground">
-                {new Date(tournament.startTime).toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                })}
+                <EventTime date={tournament.startTime} mode="datetime" />
               </p>
             </div>
           </div>

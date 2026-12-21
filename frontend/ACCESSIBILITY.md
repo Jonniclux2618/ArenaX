@@ -483,50 +483,13 @@ npm test
 | `.keyboard-user` class on `<body>` | Allows CSS-only focus ring enhancement without re-rendering the whole tree |
 | `aria-hidden="true"` on loading spinner SVG | Prevents screen readers from reading SVG path data; `sr-only` label provides the semantic equivalent |
 
----
+## Accessible live updates (#443)
 
-## Motion policy (issue #446)
-
-Reduced motion has one resolution rule on every game surface:
-
-**A surface is in reduced-motion mode when the OS reports
-`prefers-reduced-motion: reduce`, or when the user's saved accessibility
-preference (`arenax_user_preferences` → `accessibility.reducedMotion`) is on —
-whichever is true.** Turning motion back on explicitly does not override a live
-system reduce setting; the user's saved "off" preference always applies.
-
-Enforcement layers, in order:
-
-1. **CSS kill-switch** — `html.reduce-motion` collapses every animation and
-   transition duration to `0.01ms` (`src/styles/globals.css`), covering all
-   Tailwind-class animation (spinners, skeletons, pulses, pings) with no
-   per-component work.
-2. **Shared hook** — `useReducedMotion()` (and `useMotionProps()`) in
-   `src/hooks/useReducedMotion.ts` resolves system query OR saved preference
-   and is the only sanctioned way for framer-motion surfaces to decide whether
-   to animate. All animation primitives (`FadeIn`, `SlideIn`, `ScaleIn`,
-   `StaggerChildren`, `PageTransition`, `MicroInteractions`, toasts, modals,
-   popovers and tooltips) route through it.
-3. **Motion tokens** — durations come from the `--duration-*` design tokens
-   only; components never hard-code durations. In reduced-motion mode the token
-   consumers fall back to opacity-only changes with `--duration-fast`.
-
-### Match-state information is never motion-only
-
-Essential match-state information is always available as text or semantics that
-do not depend on animation: live-match status renders a text label plus the
-accessible status badge (not only a pulsing dot), bracket progress exposes a
-semantic table view and textual status labels, and the achievement unlock flow
-keeps title and rarity visible in both motion modes. Tests assert the
-reduced-motion path renders those essentials with decorative animation
-(`animate-ping` and friends) suppressed.
-
-### Preference persistence and precedence
-
-- The saved preference persists via `UserPreferencesContext`
-  (`localStorage`, versioned) and is toggleable from the settings
-  accessibility panel ("Reduce motion").
-- The system setting is detected by `AccessibilityProvider`, which also records
-  a `reduced_motion_detected` analytics event when the OS setting turns on.
-- Both writers toggle the same `html.reduce-motion` class through the unified
-  resolver above, so they cannot clobber one another.
+Match and tournament live updates are announced with proper live-region
+semantics through `LiveStatusAnnouncer` and the rate-aware
+`AccessibilityProvider.announce` API. Users control verbosity
+(`essential` | `standard` | `detailed`) from Profile Settings -> Live
+Announcements; noisy updates are batched per rate window, and urgent state
+changes (disputes, cancellations) are always announced assertively. See
+`docs/frontend-accessible-live-updates.md` for the contract, rollout, and
+verification notes.

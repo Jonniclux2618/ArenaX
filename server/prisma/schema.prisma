@@ -64,6 +64,11 @@ model User {
   experimentAssignments    ExperimentAssignment[]
   experimentExposures      ExperimentExposure[]
   privacyDeletionJobs      PrivacyDeletionJob[]
+  ownedClubs               Club[] @relation("ClubOwner")
+  clubMemberships          ClubMembership[]
+  clubMembershipDecisions  ClubMembership[] @relation("ClubMembershipDecision")
+  clubAuditEvents          ClubAuditEvent[] @relation("ClubAuditActor")
+  clubAuditTargets         ClubAuditEvent[] @relation("ClubAuditTarget")
 
   @@index([deletedAt])
   @@index([provider])
@@ -714,6 +719,33 @@ enum TournamentStatus {
   CANCELLED
 }
 
+enum ClubStatus {
+  PENDING_REVIEW
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum ClubVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum ClubRole {
+  OWNER
+  ADMIN
+  MODERATOR
+  MEMBER
+}
+
+enum ClubMembershipStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+  WITHDRAWN
+  REMOVED
+}
+
 enum TournamentRound {
   QUALIFICATION
   ROUND_OF_64
@@ -872,6 +904,70 @@ model TournamentRegistration {
   @@index([tournamentId])
   @@index([userId])
   @@index([status])
+}
+
+model Club {
+  id            String         @id @default(uuid())
+  slug          String         @unique
+  name          String
+  description   String
+  gameId        String
+  visibility    ClubVisibility @default(PUBLIC)
+  status        ClubStatus     @default(PENDING_REVIEW)
+  isRecruiting  Boolean        @default(true)
+  minRating     Int?
+  maxRating     Int?
+  maxMembers    Int            @default(50)
+  createRequestKey String?
+  createRequestHash String?
+  ownerId       String
+  owner         User           @relation("ClubOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  memberships   ClubMembership[]
+  auditEvents   ClubAuditEvent[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([status, visibility, isRecruiting])
+  @@index([gameId, status])
+  @@index([ownerId])
+  @@unique([ownerId, createRequestKey])
+}
+
+model ClubMembership {
+  id          String                @id @default(uuid())
+  clubId      String
+  club        Club                  @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        ClubRole              @default(MEMBER)
+  status      ClubMembershipStatus  @default(PENDING)
+  decidedById String?
+  decidedBy   User?                 @relation("ClubMembershipDecision", fields: [decidedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@unique([clubId, userId])
+  @@index([clubId, status])
+  @@index([userId, status])
+}
+
+model ClubAuditEvent {
+  id          String   @id @default(uuid())
+  clubId      String
+  club        Club     @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  actorId     String?
+  actor       User?    @relation("ClubAuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  targetUserId String?
+  targetUser   User?    @relation("ClubAuditTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+  action      String
+  targetId    String?
+  requestId   String?
+  details     Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([clubId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([targetUserId, createdAt])
 }
 
 model GameSession {

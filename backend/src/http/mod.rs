@@ -27,18 +27,21 @@ pub mod reputation_handler;
 pub mod social_handler;
 pub mod staking_handler;
 pub mod analytics_handler;
-pub mod analytics_ingestion_handler;
-pub mod analytics_identity_handler;
 pub mod analytics_governance_handler;
 pub mod recovery_handler;
 pub mod batch_handler;
-pub mod experiment_handler;
-pub mod privacy_deletion_handler;
 pub mod tournament_handler;
+pub mod tournament_operations_handler;
 pub mod users;
 pub mod wallet;
 pub mod gas_estimation_handler;
 pub mod webhook_handler;
+
+// Club capabilities
+pub mod club_event_handler;
+pub mod club_activity_handler;
+pub mod club_announcement_handler;
+pub mod club_appeal_handler;
 
 // TODO: Add more Channel modules as implemented:
 // pub mod auth;

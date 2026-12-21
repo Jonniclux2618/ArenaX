@@ -171,3 +171,6 @@ Keep changes surgical and inside the scope of the assigned issue. Do not install
 
 <!-- handsoff-issue-335 -->
 - #335: Isolate provider callback processing by game and tenant
+
+<!-- handsoff-issue-336 -->
+- #336: Normalize game-specific rank signals into typed evidence

@@ -7,6 +7,9 @@ use crate::models::{
     CreateTournamentRequest, JoinTournamentRequest, PaginatedResponse, TournamentParticipant,
     TournamentStatus,
 };
+use crate::models::tournament::{
+    TournamentChangePreview, TournamentChangePreviewRequest,
+};
 use crate::service::tournament_service::TournamentService;
 use actix_web::{web, HttpMessage, HttpRequest, HttpResponse};
 use chrono::{DateTime, Duration, Utc};
@@ -54,6 +57,24 @@ pub struct MonthlyRevenueQuery {
     pub end_date: Option<DateTime<Utc>>,
 }
 
+// ─── Handlers: operator bracket seeding (issue #444) ─────────────────────────
+
+/// Body of `PUT /api/tournaments/{id}/seeding`. Field names are camelCase on
+/// the wire (`playerId`, `seed`) to match the frontend API client, which sends
+/// `{ seeding: [{ playerId, seed }] }`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSeedingRequest {
+    pub seeding: Vec<SeedingEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeedingEntry {
+    pub player_id: String,
+    pub seed: u32,
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /// Return `ApiError::Forbidden` unless the caller has the `admin` role.
@@ -63,6 +84,29 @@ fn require_admin(req: &HttpRequest) -> Result<(), ApiError> {
         .ok_or_else(|| ApiError::unauthorized("Authentication required"))?;
     if !claims.roles.contains(&"admin".to_string()) {
         return Err(ApiError::forbidden("Admin access required"));
+    }
+    Ok(())
+}
+
+/// Return `ApiError::Forbidden` unless the caller may administer tournament
+/// brackets — the same principal set that may create tournaments (issue #444).
+/// Enforced here rather than in the shared middleware role matrix because the
+/// route carries a path parameter the prefix-matching policy cannot express,
+/// and because every other tournament mutation keeps its role check beside the
+/// handler it protects.
+fn require_organizer_or_admin(req: &HttpRequest) -> Result<(), ApiError> {
+    let claims = req
+        .claims()
+        .ok_or_else(|| ApiError::unauthorized("Authentication required"))?;
+    let privileged = claims.roles.iter().any(|role| {
+        role.eq_ignore_ascii_case("admin")
+            || role.eq_ignore_ascii_case("super_admin")
+            || role.eq_ignore_ascii_case("organizer")
+    });
+    if !privileged {
+        return Err(ApiError::forbidden(
+            "Only admins or organizers may change bracket seeding",
+        ));
     }
     Ok(())
 }
@@ -248,10 +292,69 @@ pub async fn start_tournament(
     })))
 }
 
+/// PUT /api/tournaments/{id}/seeding — operator bracket seeding (#444).
+///
+/// Applies an admin/organizer-arranged seed order for a tournament that has
+/// not started yet. The UI reaches this through a drag-free keyboard flow; the
+/// handler deliberately knows nothing about the interaction model so the same
+/// authorization, validation and audit apply to any client.
+///
+/// Responses:
+/// - 200 `{ data: { message, tournamentId, seeding } }` on success — the echo
+///   of the applied order makes the persisted state observable to the caller;
+/// - 400 when the plan does not cover the roster exactly (message names the
+///   offending participant/seed) or a player id is malformed;
+/// - 401/403 for missing or insufficient roles;
+/// - 404 when the tournament or a plan participant is unknown;
+/// - 409 when the bracket is already locked because the tournament started.
+pub async fn save_seeding(
+    svc: web::Data<Arc<TournamentService>>,
+    req: HttpRequest,
+    path: web::Path<Uuid>,
+    body: web::Json<SaveSeedingRequest>,
+) -> Result<HttpResponse, ApiError> {
+    require_organizer_or_admin(&req)?;
+
+    let tournament_id = path.into_inner();
+    let actor = req
+        .claims()
+        .map(|claims| claims.sub)
+        .unwrap_or_else(|| "unknown".to_string());
+
+    let entries: Vec<crate::services::tournament_seeding::OperatorSeedEntry> = body
+        .seeding
+        .iter()
+        .map(|entry| crate::services::tournament_seeding::OperatorSeedEntry {
+            participant_id: entry.player_id.clone(),
+            seed: entry.seed,
+        })
+        .collect();
+
+    let applied = svc
+        .save_seeding(tournament_id, &actor, entries)
+        .await?;
+
+    info!(tournament_id = %tournament_id, operator = %actor, "Bracket seeding saved");
+
+    let seeding: Vec<serde_json::Value> = applied
+        .into_iter()
+        .map(|(participant_id, seed)| {
+            serde_json::json!({ "playerId": participant_id, "seed": seed })
+        })
+        .collect();
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "data": {
+            "message": "Bracket seeding saved",
+            "tournamentId": tournament_id.to_string(),
+            "seeding": seeding,
+        }
+    })))
+}
+
 /// POST /api/tournaments/{id}/advance
 ///
-/// Advance the tournament bracket to the next round.  Admin only.
-pub async fn advance_bracket(
+/// Advance the tournament bracket to the next round.  Admin only.pub async fn advance_bracket(
     svc: web::Data<Arc<TournamentService>>,
     req: HttpRequest,
     path: web::Path<Uuid>,
@@ -481,6 +584,55 @@ pub async fn get_monthly_revenue_report(
     Ok(HttpResponse::Ok().json(report))
 }
 
+// ─── Change preview ───────────────────────────────────────────────────────────
+
+/// POST /api/tournaments/{id}/preview-changes
+///
+/// Dry-run diff between the published tournament snapshot and a proposed edit.
+/// Returns a before/after diff for schedule, rules, and capacity changes, flags
+/// whether registered players are affected, and signals that explicit
+/// confirmation is required when registered players would be affected.
+///
+/// Requires `admin` or `organizer` role. Performs no mutation.
+pub async fn preview_tournament_changes(
+    svc: web::Data<Arc<TournamentService>>,
+    req: HttpRequest,
+    path: web::Path<Uuid>,
+    body: web::Json<TournamentChangePreviewRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = req
+        .claims()
+        .ok_or_else(|| ApiError::unauthorized("Authentication required"))?;
+
+    let is_privileged = claims.roles.contains(&"admin".to_string())
+        || claims.roles.contains(&"organizer".to_string());
+    if !is_privileged {
+        return Err(ApiError::forbidden(
+            "Only admins or organizers may preview tournament changes",
+        ));
+    }
+
+    let tournament_id = path.into_inner();
+    validate_uuid(&tournament_id.to_string())
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+
+    let actor_id = req
+        .user_id()
+        .ok_or_else(|| ApiError::unauthorized("Authentication required"))?;
+
+    info!(
+        actor_id = %actor_id,
+        tournament_id = %tournament_id,
+        "Organizer previewing tournament changes"
+    );
+
+    let preview = svc
+        .preview_tournament_changes(tournament_id, body.into_inner())
+        .await?;
+
+    Ok(HttpResponse::Ok().json(preview))
+}
+
 // ─── Route configuration ──────────────────────────────────────────────────────
 
 /// Configure all tournament routes under `/tournaments`.
@@ -500,6 +652,7 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
             .route("/{id}", web::delete().to(cancel_tournament))
             .route("/{id}/participants", web::get().to(get_tournament_participants))
             .route("/{id}/register", web::post().to(register_for_tournament))
+            .route("/{id}/seeding", web::put().to(save_seeding))
             .route("/{id}/start", web::post().to(start_tournament))
             .route("/{id}/advance", web::post().to(advance_bracket))
             .route("/{id}/generate-bracket", web::post().to(generate_bracket_job))
@@ -508,7 +661,8 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
             .route("/{id}/prize-pool", web::get().to(get_tournament_prize_pool))
             .route("/{id}/revenue", web::get().to(get_tournament_revenue))
             .route("/{id}/prize-distribution", web::get().to(get_tournament_prize_distribution))
-            .route("/{id}/financial-report", web::get().to(get_tournament_financial_report)),
+            .route("/{id}/financial-report", web::get().to(get_tournament_financial_report))
+            .route("/{id}/preview-changes", web::post().to(preview_tournament_changes)),
     );
 }
 

@@ -10,7 +10,7 @@ import { TableSkeleton } from "@/components/common/PageSkeleton";
 import { PageError } from "@/components/common/PageError";
 import { EmptyState } from "@/components/common/EmptyState";
 import { useDebounce } from "@/hooks/useSearch";
-import { formatDate } from "@/lib/utils";
+import { EventTime } from "@/components/common/EventTime";
 import { FileText, Search, ChevronLeft, ChevronRight, X } from "lucide-react";
 
 const PAGE_SIZE = 20;
@@ -265,7 +265,7 @@ export default function AuditLogsPage() {
                       className="border-b last:border-0 hover:bg-muted/30 transition-colors"
                     >
                       <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-muted-foreground">
-                        {formatDate(log.createdAt)}
+                        <EventTime date={log.createdAt} mode="datetime" />
                       </td>
                       <td className="px-4 py-3 font-medium max-w-[180px] truncate">
                         {log.actor}

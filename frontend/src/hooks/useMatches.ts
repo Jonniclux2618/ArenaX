@@ -3,8 +3,17 @@ import { api } from '@/lib/api'
 import { MatchWithPlayers, MatchDetail, MatchFilters, ReportScoreRequest } from '@/types/match'
 import type { MatchHubDetails } from '@/types/match'
 
+export interface UseMatchOptions {
+  /**
+   * Bounded refresh interval (#442). When provided, the match query keeps
+   * polling the authoritative status at that cadence — used by the
+   * low-bandwidth mode as a bounded fallback refresh for core flows.
+   */
+  refetchIntervalMs?: number | false
+}
+
 // Fetch a single match
-export const useMatch = (matchId: string) => {
+export const useMatch = (matchId: string, options: UseMatchOptions = {}) => {
   return useQuery({
     queryKey: ['match', matchId],
     queryFn: async () => {
@@ -12,6 +21,8 @@ export const useMatch = (matchId: string) => {
       return data as (MatchWithPlayers & Partial<MatchDetail> & Partial<MatchHubDetails>)
     },
     enabled: !!matchId,
+    refetchInterval: options.refetchIntervalMs ?? false,
+    refetchIntervalInBackground: false,
   })
 }
 

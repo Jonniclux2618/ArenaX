@@ -17,6 +17,7 @@ import {
   Target
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { formatEventInstant } from "@/lib/timezone";
 
 interface ActivityFeedProps {
   activities: ActivityEvent[];
@@ -34,6 +35,7 @@ const ACTIVITY_FILTERS: { key: ActivityFilter; label: string; icon: React.ReactN
 
 function formatDate(timestamp: string): string {
   const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "Unknown time";
   const now = new Date();
   const diffMs = now.getTime() - date.getTime();
   const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
@@ -42,11 +44,7 @@ function formatDate(timestamp: string): string {
   if (diffHours < 1) return "Just now";
   if (diffHours < 24) return `${diffHours}h ago`;
   if (diffDays < 7) return `${diffDays}d ago`;
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  return formatEventInstant({ date, mode: "date", includeTimeZoneName: false }).text;
 }
 
 function getActivityCategory(type: ActivityEvent['type']): ActivityFilter {

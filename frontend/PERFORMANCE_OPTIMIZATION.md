@@ -70,3 +70,12 @@ export const DynamicNewComponent = dynamic(
 - Add bundle size analysis to CI/CD
 - Implement service worker caching strategies
 - Add performance budget enforcement
+
+## Low-bandwidth mode (#442)
+
+A user-selectable bandwidth mode (`frontend/src/lib/bandwidth.ts`) keeps core
+match/tournament refresh bounded (2x, hard-capped) in low mode, degrades
+nonessential polling and media further, skips the remote LQIP asset fetch in
+`ProgressiveImage`, and never reduces security-sensitive requests. Stale
+core-flow data is disclosed visibly and to screen readers. Details and
+verification: `docs/frontend-low-bandwidth-mode.md`.

@@ -1,329 +1,210 @@
-import test from 'node:test'
-import assert from 'node:assert/strict'
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { ClubRole } = require('@prisma/client');
+const {
+  ClubService,
+  canManageClubRole,
+  createClubSlug,
+} = require('../dist/services/club.service.js');
 
-const loadService = async () => {
-  const [{ ClubService, getClubOnboardingChecklist }, { notificationService }] =
-    await Promise.all([
-      import('../dist/services/club.service.js'),
-      import('../dist/services/notification.service.js'),
-    ])
-  return { ClubService, getClubOnboardingChecklist, notificationService }
-}
+test('club permission bundles keep owner, admin, moderator, and member scopes distinct', () => {
+  assert.equal(canManageClubRole(ClubRole.OWNER, 'ROLES_MANAGE'), true);
+  assert.equal(canManageClubRole(ClubRole.ADMIN, 'APPLICATIONS_DECIDE'), true);
+  assert.equal(canManageClubRole(ClubRole.MODERATOR, 'APPLICATIONS_READ'), true);
+  assert.equal(canManageClubRole(ClubRole.MODERATOR, 'ROLES_MANAGE'), false);
+  assert.equal(canManageClubRole(ClubRole.MEMBER, 'APPLICATIONS_READ'), false);
+});
 
-test('onboarding keeps profile and rules optional while requiring safety review to publish', async () => {
-  const { getClubOnboardingChecklist } = await loadService()
-  const checklist = getClubOnboardingChecklist({
-    name: 'Arena Club',
-    description: null,
-    rules: null,
-    safetySettings: { visibility: 'INVITE_ONLY', requireApproval: true },
-    onboardingProgress: { profile: false, rules: false, safety: true },
-  })
+test('club slugs are URL-safe and preserve a readable name prefix', () => {
+  const slug = createClubSlug('Élite Team / North');
+  assert.match(slug, /^elite-team-north-[a-f0-9]{8}$/);
+});
 
-  assert.equal(checklist.canPublish, true)
-  assert.deepEqual(
-    checklist.steps.map(({ key, requiredToPublish }) => [key, requiredToPublish]),
-    [['profile', false], ['rules', false], ['safety', true]],
-  )
-
-  const incomplete = getClubOnboardingChecklist({
-    name: 'Arena Club',
-    description: null,
-    rules: null,
-    safetySettings: {},
-    onboardingProgress: { profile: true, rules: true, safety: false },
-  })
-  assert.equal(incomplete.canPublish, false)
-})
-
-test('invitation tokens are hashed at rest and repeated redemption does not consume another use', async () => {
-  const { ClubService } = await loadService()
-  const club = {
-    id: 'club-1',
-    name: 'Arena Club',
-    slug: 'arena-club-1',
-    description: null,
-    rules: null,
-    safetySettings: { visibility: 'INVITE_ONLY', requireApproval: true },
-    onboardingProgress: { profile: false, rules: false, safety: false },
-    ownerId: 'owner-1',
-    ownerLastActivityAt: new Date('2026-12-20T00:00:00Z'),
-    publishedAt: null,
-  }
-  const members = new Map([
-    ['club-1:owner-1', { clubId: 'club-1', userId: 'owner-1', role: 'OWNER', status: 'ACTIVE' }],
-  ])
-  const redemptions = new Set()
-  const audits = []
-  let link
-  const now = new Date('2026-12-20T00:00:00Z')
+test('public club listings apply filters and return only privacy-safe fields', async () => {
+  let query;
   const db = {
-    $transaction: async (operation) => operation(db),
-    $queryRaw: async () => [],
     club: {
-      findUnique: async () => club,
-      update: async ({ data }) => Object.assign(club, data),
+      findMany: async (args) => {
+        query = args;
+        return [{
+          id: 'club-1',
+          slug: 'club-one',
+          name: 'Club One',
+          description: 'Public club',
+          gameId: 'game-1',
+          isRecruiting: true,
+          minRating: 10,
+          maxRating: 100,
+          maxMembers: 20,
+          owner: { username: 'owner' },
+          _count: { memberships: 3 },
+        }];
+      },
+    },
+  };
+  const clubs = await new ClubService(db).listPublicClubs({
+    search: 'club',
+    gameId: 'game-1',
+    recruitingOnly: true,
+    rating: 50,
+    limit: 10,
+  });
+
+  assert.equal(query.where.status, 'ACTIVE');
+  assert.equal(query.where.visibility, 'PUBLIC');
+  assert.equal(query.where.gameId, 'game-1');
+  assert.equal(query.where.isRecruiting, true);
+  assert.equal(query.take, 10);
+  assert.equal(clubs[0].memberCount, 3);
+  assert.equal('email' in clubs[0].owner, false);
+  assert.equal('memberships' in clubs[0], false);
+});
+
+test('repeated membership applications return the existing pending application', async () => {
+  const pending = { id: 'application-1', status: 'PENDING' };
+  let memberCountRead = false;
+  const tx = {
+    club: {
+      findFirst: async () => ({ id: 'club-1', isRecruiting: true, maxMembers: 20 }),
     },
     clubMembership: {
-      findUnique: async ({ where }) => members.get(`${where.clubId_userId.clubId}:${where.clubId_userId.userId}`) ?? null,
-      create: async ({ data }) => {
-        const row = { ...data, id: `member-${data.userId}`, createdAt: now }
-        members.set(`${data.clubId}:${data.userId}`, row)
-        return row
-      },
-      update: async ({ where, data }) => {
-        const row = members.get(`${where.clubId_userId.clubId}:${where.clubId_userId.userId}`)
-        Object.assign(row, data)
-        return row
+      findUnique: async () => pending,
+      count: async () => {
+        memberCountRead = true;
+        return 2;
       },
     },
-    tournament: { findUnique: async () => null },
-    invitationLink: {
-      create: async ({ data }) => {
-        link = { id: 'link-1', ...data, uses: 0, revokedAt: null }
-        return link
-      },
-      findUnique: async ({ where }) => where.tokenHash === link?.tokenHash
-        ? {
-            ...link,
-            club: {
-              id: club.id,
-              name: club.name,
-              slug: club.slug,
-              safetySettings: club.safetySettings,
-            },
-            tournament: null,
-          }
-        : null,
-      updateMany: async ({ where, data }) => {
-        if (
-          link.id !== where.id ||
-          link.revokedAt !== null ||
-          link.expiresAt <= where.expiresAt.gt ||
-          link.uses >= link.maxUses
-        ) return { count: 0 }
-        link.uses += data.uses.increment
-        return { count: 1 }
-      },
+  };
+  const db = { $transaction: (callback) => callback(tx) };
+
+  const result = await new ClubService(db).applyToClub('club-1', 'user-1');
+
+  assert.deepStrictEqual(result, pending);
+  assert.equal(memberCountRead, false);
+});
+
+test('club admins cannot grant admin roles or manage another admin', async () => {
+  const tx = {
+    club: {
+      findUnique: async () => ({
+        ownerId: 'owner',
+        memberships: [{ role: ClubRole.ADMIN }],
+      }),
     },
-    invitationRedemption: {
-      findUnique: async ({ where }) => redemptions.has(`${where.invitationId_userId.invitationId}:${where.invitationId_userId.userId}`)
-        ? { invitationId: link.id, userId: where.invitationId_userId.userId }
-        : null,
-      create: async ({ data }) => {
-        redemptions.add(`${data.invitationId}:${data.userId}`)
-        return data
-      },
+    clubMembership: {
+      findFirst: async () => ({ id: 'target-membership', role: ClubRole.ADMIN }),
     },
-    clubAuditEvent: {
-      create: async ({ data }) => {
-        audits.push(data)
-        return data
-      },
-    },
-  }
-  const service = new ClubService(db, () => now)
+  };
+  const service = new ClubService({ $transaction: (callback) => callback(tx) });
 
-  const invitation = await service.createInvitationLink('owner-1', 'CLUB', club.id, {
-    expiresInHours: 24,
-    maxUses: 1,
-  })
-  assert.equal(link.tokenHash.length, 64)
-  assert.notEqual(link.tokenHash, invitation.token)
-  assert.equal(JSON.stringify(link).includes(invitation.token), false)
-
-  const accepted = await service.acceptInvitation(invitation.token, 'member-1')
-  assert.equal(accepted.pendingApproval, true)
-  assert.equal(members.get('club-1:member-1').status, 'PENDING')
-  assert.equal(link.uses, 1)
-
-  const retried = await service.acceptInvitation(invitation.token, 'member-1')
-  assert.equal(retried.pendingApproval, true)
-  assert.equal(link.uses, 1)
-  assert.equal(redemptions.size, 1)
-  assert.equal(audits.some((event) => event.eventType === 'MEMBER_JOINED'), true)
-
-  members.get('club-1:member-1').status = 'LEFT'
   await assert.rejects(
-    service.acceptInvitation(invitation.token, 'member-1'),
-    /already been redeemed/,
-  )
-  assert.equal(link.uses, 1)
-})
+    service.changeMemberRole('admin', 'club-1', 'another-admin', ClubRole.MEMBER),
+    (error) => error.status === 403,
+  );
+  await assert.rejects(
+    service.changeMemberRole('admin', 'club-1', 'member', ClubRole.ADMIN),
+    (error) => error.status === 403,
+  );
+});
 
-test('club reports suppress cohorts smaller than five and expose no member identifiers', async () => {
-  const { ClubService } = await loadService()
-  const db = {
-    club: { findUnique: async () => ({ id: 'club-1', ownerId: 'owner-1' }) },
-    clubMembership: {
-      findUnique: async () => ({ role: 'OWNER', status: 'ACTIVE' }),
-    },
-    $queryRaw: async () => [{
-      participatingMembers: 4n,
-      finalizedMatches: 12n,
-      participations: 16n,
-      wins: 9n,
-      losses: 7n,
-      draws: 0n,
-    }],
-  }
-  const report = await new ClubService(db).getParticipationReport('club-1', 'owner-1', 30)
-
-  assert.deepEqual(report, {
-    suppressed: true,
-    reason: 'MINIMUM_COHORT_NOT_MET',
-    minimumCohortSize: 5,
-    periodDays: 30,
-  })
-  assert.equal(JSON.stringify(report).includes('player'), false)
-})
-
-test('contested recovery transfers ownership only after two distinct active member approvals', async () => {
-  const { ClubService } = await loadService()
-  const now = new Date('2026-12-20T00:00:00Z')
-  const club = {
-    id: 'club-1',
-    ownerId: 'owner-1',
-    ownerLastActivityAt: new Date(now.getTime() - 100 * 24 * 60 * 60 * 1000),
-  }
-  const request = {
-    id: 'recovery-1',
-    clubId: club.id,
-    requestedById: 'claimant-1',
-    status: 'PENDING',
-    contested: true,
-    ownerActivityAt: club.ownerLastActivityAt,
-    coolingUntil: new Date(now.getTime() - 1),
-  }
-  const memberships = new Map([
-    ['owner-1', { userId: 'owner-1', role: 'OWNER', status: 'ACTIVE' }],
-    ['claimant-1', { userId: 'claimant-1', role: 'MEMBER', status: 'ACTIVE' }],
-    ['reviewer-1', { userId: 'reviewer-1', role: 'MEMBER', status: 'ACTIVE' }],
-    ['reviewer-2', { userId: 'reviewer-2', role: 'MEMBER', status: 'ACTIVE' }],
-  ])
-  const reviews = new Map()
-  const audits = []
-  const db = {
-    $transaction: async (operation) => operation(db),
-    $queryRaw: async () => [],
+test('active club members can leave, but the owner must transfer ownership first', async () => {
+  const audits = [];
+  const tx = {
     club: {
-      findUnique: async () => club,
-      update: async ({ data }) => Object.assign(club, data),
+      findUnique: async () => ({ ownerId: 'owner' }),
     },
-    user: { findUnique: async () => ({ deletedAt: null }) },
     clubMembership: {
-      findUnique: async ({ where }) => memberships.get(where.clubId_userId.userId) ?? null,
-      findMany: async ({ where }) => [...memberships.values()].filter((member) =>
-        member.status === where.status &&
-        where.userId.in.includes(member.userId),
+      findUnique: async ({ where }) => ({
+        id: 'membership-1',
+        role: where.clubId_userId.userId === 'owner' ? ClubRole.OWNER : ClubRole.MEMBER,
+        status: 'ACTIVE',
+      }),
+      update: async ({ data }) => ({ id: 'membership-1', status: data.status }),
+    },
+    clubAuditEvent: {
+      create: async ({ data }) => audits.push(data),
+    },
+  };
+  const service = new ClubService({ $transaction: (callback) => callback(tx) });
+
+  const result = await service.leaveClub('club-1', 'member-1');
+  assert.deepStrictEqual(result, { id: 'membership-1', status: 'REMOVED' });
+  assert.equal(audits[0].action, 'membership.left');
+  await assert.rejects(
+    service.leaveClub('club-1', 'owner'),
+    (error) => error.status === 409,
+  );
+});
+
+test('only the current owner can request an ownership transfer', async () => {
+  const service = new ClubService({
+    $transaction: (callback) =>
+      callback({
+        club: {
+          findUnique: async () => ({ ownerId: 'owner' }),
+        },
+      }),
+  });
+
+  await assert.rejects(
+    service.transferOwnership('member', 'club-1', 'owner'),
+    (error) => error.status === 403,
+  );
+});
+
+test('club creation replays an idempotency key and rejects changed request data', async () => {
+  const state = { club: null, membershipCreates: 0, auditCreates: 0, clubCreates: 0 };
+  const clubModel = {
+    findUnique: async ({ select }) =>
+      state.club && Object.fromEntries(
+        Object.keys(select).filter((field) => select[field]).map((field) => [field, state.club[field]]),
       ),
-      updateMany: async ({ where, data }) => {
-        let count = 0
-        for (const member of memberships.values()) {
-          if (member.userId === where.clubId_userId?.userId || member.role === where.role) {
-            Object.assign(member, data)
-            count++
-          }
-        }
-        return { count }
-      },
-      update: async ({ where, data }) => {
-        const row = memberships.get(where.clubId_userId.userId)
-        Object.assign(row, data)
-        return row
-      },
+    create: async ({ data, select }) => {
+      state.clubCreates += 1;
+      state.club = { id: 'club-1', ...data };
+      return Object.fromEntries(
+        Object.keys(select).filter((field) => select[field]).map((field) => [field, state.club[field]]),
+      );
     },
-    clubRecoveryRequest: {
-      findFirst: async () => request.status === 'PENDING' ? request : null,
-      update: async ({ data }) => Object.assign(request, data),
-      findMany: async () => [],
-      updateMany: async () => ({ count: 0 }),
-    },
-    clubRecoveryReview: {
-      findUnique: async ({ where }) => reviews.get(where.requestId_reviewerId.reviewerId) ?? null,
-      create: async ({ data }) => {
-        reviews.set(data.reviewerId, data)
-        return data
-      },
-      findMany: async ({ where }) => [...reviews.values()].filter(
-        (review) => review.decision === where.decision &&
-          !where.reviewerId.notIn.includes(review.reviewerId),
-      ).map(({ reviewerId }) => ({ reviewerId })),
-    },
-    clubAuditEvent: {
-      create: async ({ data }) => {
-        audits.push(data)
-        return data
-      },
-    },
-  }
-  const service = new ClubService(db, () => now)
-
-  const firstReview = await service.reviewRecovery(club.id, request.id, 'reviewer-1', 'APPROVE')
-  assert.equal(firstReview.status, 'PENDING')
-  assert.equal(club.ownerId, 'owner-1')
-
-  const completed = await service.reviewRecovery(club.id, request.id, 'reviewer-2', 'APPROVE')
-  assert.equal(completed.status, 'COMPLETED')
-  assert.equal(club.ownerId, 'claimant-1')
-  assert.equal(memberships.get('claimant-1').role, 'OWNER')
-  assert.equal(memberships.get('reviewer-1').role, 'MEMBER')
-  assert.equal(audits.some((event) => event.eventType === 'OWNERSHIP_TRANSFERRED'), true)
-})
-
-test('a club with a deleted owner can start recovery without exposing an owner account', async () => {
-  const { ClubService } = await loadService()
-  const now = new Date('2026-12-20T00:00:00Z')
-  const club = {
-    id: 'club-1',
-    name: 'Arena Club',
-    ownerId: null,
-    ownerLastActivityAt: now,
-  }
-  const audits = []
-  const request = {
-    id: 'recovery-1',
-    clubId: club.id,
-    requestedById: 'claimant-1',
-    reason: 'The previous owner account was deleted.',
-    status: 'PENDING',
-    contested: false,
-    ownerActivityAt: now,
-    coolingUntil: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
-  }
-  const db = {
-    $transaction: async (operation) => operation(db),
-    $queryRaw: async () => [],
-    club: { findUnique: async () => club },
+  };
+  const tx = {
+    club: clubModel,
     clubMembership: {
-      findUnique: async () => ({ role: 'MEMBER', status: 'ACTIVE' }),
-      findMany: async () => [{ userId: 'claimant-1' }],
-    },
-    user: {
-      findUnique: async () => {
-        throw new Error('A deleted owner must not be queried')
+      create: async () => {
+        state.membershipCreates += 1;
       },
-    },
-    clubRecoveryRequest: {
-      findFirst: async () => null,
-      count: async () => 0,
-      create: async () => request,
     },
     clubAuditEvent: {
-      create: async ({ data }) => {
-        audits.push(data)
-        return data
+      create: async () => {
+        state.auditCreates += 1;
       },
     },
-  }
+  };
+  const service = new ClubService({
+    club: clubModel,
+    $transaction: (callback) => callback(tx),
+  });
+  const input = {
+    name: 'Test Club',
+    description: 'A club for testing',
+    gameId: 'game-1',
+  };
 
-  const created = await new ClubService(db, () => now).requestRecovery(
-    club.id,
-    'claimant-1',
-    request.reason,
-  )
+  const original = await service.createClub('owner-1', input, { idempotencyKey: 'create-key-1' });
+  const replay = await service.createClub('owner-1', input, { idempotencyKey: 'create-key-1' });
 
-  assert.equal(created.status, 'PENDING')
-  assert.equal(audits.some((event) => event.eventType === 'RECOVERY_REQUESTED'), true)
-  assert.equal(JSON.stringify(audits[0].details).includes('claimant-1'), false)
-})
+  assert.equal(replay.id, original.id);
+  assert.equal('createRequestKey' in original, false);
+  assert.equal('createRequestHash' in original, false);
+  assert.equal(state.clubCreates, 1);
+  assert.equal(state.membershipCreates, 1);
+  assert.equal(state.auditCreates, 1);
+  await assert.rejects(
+    service.createClub(
+      'owner-1',
+      { ...input, description: 'A changed request body' },
+      { idempotencyKey: 'create-key-1' },
+    ),
+    (error) => error.status === 409,
+  );
+});

@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Trophy } from "lucide-react";
+import { ArrowLeft, Trophy, Save, Trash2, AlertTriangle } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -15,10 +15,23 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useAuth } from "@/hooks/useAuth";
 import { ProtectedPage } from "@/components/navigation/ProtectedPage";
+import { clearFormDraft, loadFormDraft, saveFormDraft } from "@/lib/drafts/formDraft";
+
+type TournamentDraft = {
+  name: string;
+  description: string;
+  maxParticipants: number;
+  entryFee: number;
+  prizePool: number;
+};
+
+const DRAFT_FORM_KEY = "tournament.create";
+const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 
 export default function CreateTournamentPage() {
   const router = useRouter();
   const { user } = useAuth();
+  const userScope = user?.id ?? "anon";
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -27,6 +40,58 @@ export default function CreateTournamentPage() {
   const [prizePool, setPrizePool] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
+
+  const draftData: TournamentDraft = useMemo(() => ({
+    name, description, maxParticipants, entryFee, prizePool,
+  }), [name, description, maxParticipants, entryFee, prizePool]);
+
+  useEffect(() => {
+    const loaded = loadFormDraft<TournamentDraft>({ formKey: DRAFT_FORM_KEY, userScope, resourceId: "new" });
+    if (loaded.status === "ok" && loaded.draft) {
+      setDraftNotice(`Unsaved draft found (saved ${new Date(loaded.draft.savedAt).toLocaleString()}). Restore or discard it.`);
+    } else if (loaded.status === "expired") {
+      setDraftNotice("A previous draft expired and was discarded.");
+    } else if (loaded.status === "invalid") {
+      setDraftNotice("A previous draft could not be read and was discarded.");
+    }
+  }, [userScope]);
+
+  useEffect(() => {
+    const hasContent = !!(name.trim() || description.trim() || entryFee || prizePool || maxParticipants !== 16);
+    if (!hasContent) return;
+    const handle = window.setTimeout(() => {
+      saveFormDraft({
+        formKey: DRAFT_FORM_KEY,
+        userScope,
+        resourceId: "new",
+        baseVersion: "create:v1",
+        data: draftData,
+        ttlMs: DRAFT_TTL_MS,
+      });
+    }, 600);
+    return () => window.clearTimeout(handle);
+  }, [draftData, userScope, name, description, entryFee, prizePool, maxParticipants]);
+
+  const restoreDraft = () => {
+    const loaded = loadFormDraft<TournamentDraft>({ formKey: DRAFT_FORM_KEY, userScope, resourceId: "new" });
+    if (loaded.status === "ok" && loaded.draft) {
+      const d = loaded.draft.data;
+      setName(d.name ?? "");
+      setDescription(d.description ?? "");
+      setMaxParticipants(Number(d.maxParticipants ?? 16));
+      setEntryFee(Number(d.entryFee ?? 0));
+      setPrizePool(Number(d.prizePool ?? 0));
+      setDraftNotice("Draft restored. Review before submitting.");
+    } else {
+      setDraftNotice("No draft available to restore.");
+    }
+  };
+
+  const discardDraft = () => {
+    clearFormDraft({ formKey: DRAFT_FORM_KEY, userScope, resourceId: "new" });
+    setDraftNotice("Draft discarded.");
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,6 +104,7 @@ export default function CreateTournamentPage() {
     try {
       // Placeholder — replace with api.createTournament(...)
       await new Promise((r) => setTimeout(r, 500));
+      clearFormDraft({ formKey: DRAFT_FORM_KEY, userScope, resourceId: "new" });
       router.push("/tournaments");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create tournament.");
@@ -73,6 +139,25 @@ export default function CreateTournamentPage() {
             </CardHeader>
 
             <CardContent>
+              {draftNotice && (
+                <div className="mb-4 rounded-lg border border-amber-300/60 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-100" role="status" aria-live="polite">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+                    <div className="flex-1">
+                      <p>{draftNotice}</p>
+                      <p className="mt-1 text-xs opacity-80">Drafts are stored locally on this device for 24 hours, scoped to your account, and never auto-submitted.</p>
+                      <div className="mt-2 flex gap-2">
+                        <Button type="button" size="sm" variant="outline" onClick={restoreDraft}>
+                          <Save className="mr-1 h-3.5 w-3.5" /> Restore draft
+                        </Button>
+                        <Button type="button" size="sm" variant="ghost" onClick={discardDraft}>
+                          <Trash2 className="mr-1 h-3.5 w-3.5" /> Discard
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
               <form onSubmit={handleSubmit} className="space-y-5">
                 {/* Name */}
                 <div className="space-y-1.5">

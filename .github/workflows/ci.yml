@@ -40,6 +40,16 @@ jobs:
 
       - name: Compare live registries with owner map
         run: python3 scripts/check_route_inventory.py
+  analytics-fixture-guard:
+    name: Analytics fixture privacy guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Test analytics fixture guard edge cases
+        run: python3 -m unittest scripts/tests/test_check_analytics_fixtures.py
+      - name: Block production personal data in analytics fixtures
+        run: python3 scripts/check_analytics_fixtures.py
 
   secret-scan:
     name: Secret scan (current content + history)

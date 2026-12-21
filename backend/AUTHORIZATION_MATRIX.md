@@ -9,6 +9,7 @@ All routes are protected by `AuthMiddleware` unless listed as public below. Prot
 | API documentation | No | No | No | Read |
 | Tournament and leaderboard reads | No | No | No | Read |
 | Tournament participation, wallet, profile, notifications, matchmaking, staking | Own account/resources only | Own account/resources only | All where the handler permits | No |
+| Notification preference center (`/api/notifications/preferences`) | Own preferences only | Own preferences only | Own preferences only | No |
 | Disputes and player suspensions | Own dispute/appeal only | Moderate / review | Moderate / review | No |
 | IP lists, feature flags, cache controls, idempotency administration, bad-actor management, auth analytics | No | No | Read/write | No |
 | Payment provider callbacks | No | No | No | Write with provider signature verification |
@@ -24,3 +25,20 @@ All routes are protected by `AuthMiddleware` unless listed as public below. Prot
 - Public webhook handlers must validate their provider signature before changing state.
 
 When adding a route, update the matrix and public allowlist together. Do not infer ownership from request-supplied user IDs; derive the caller from claims and scope database queries to that identity.
+
+## Route notes added with issues #444–#447
+
+- `PUT /api/tournaments/{id}/seeding` (#444) — authenticated route, role check
+  enforced in the handler (`require_organizer_or_admin`: admin, super_admin or
+  organizer), the same principal set that may create tournaments. The shared
+  policy file cannot express this rule because its path prefixes cannot carry a
+  parameterized `{id}` segment, so the check lives beside the handler exactly
+  like `create_tournament`'s. Writes are audited (`actor`, `tournament_id`,
+  entry count) and refused with `409` once a bracket has started.
+- `GET`/`PUT /api/notifications/preferences` (#445) — authenticated,
+  user-scoped routes resolved from claims only. No role requirement: every
+  authenticated caller manages their own channel and category toggles.
+- `GET /api/wallet/transactions`, `GET /api/reputation/history/{user_id}` and
+  `GET /api/notifications` (#447) — existing authenticated routes; they gain an
+  additive opaque `cursor` query parameter. No route ownership, role or public
+  allowlist change accompanies that, so the matrix above is unchanged for them.

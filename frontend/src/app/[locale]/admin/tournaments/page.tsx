@@ -7,7 +7,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter }
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Tournament, TournamentStatus } from "@/types/tournament";
-import { formatDate } from "@/lib/utils";
+import { EventTime } from "@/components/common/EventTime";
+import { TournamentChangePreviewModal } from "@/components/tournaments/TournamentChangePreviewModal";
+import { useTournamentChangePreview } from "@/hooks/useTournamentChangePreview";
 
 const STATUS_COLORS: Record<TournamentStatus, string> = {
   draft: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300",
@@ -18,6 +20,16 @@ const STATUS_COLORS: Record<TournamentStatus, string> = {
   cancelled: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300",
 };
 
+/** Editable fields surfaced in the organizer edit form. */
+interface EditDraft {
+  name: string;
+  description: string;
+  rules: string;
+  maxParticipants: number;
+  entryFee: number;
+  prizePool: number;
+}
+
 export default function TournamentManagement() {
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [loading, setLoading] = useState(true);
@@ -26,6 +38,15 @@ export default function TournamentManagement() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+
+  // ── Edit / preview state ─────────────────────────────────────────────────
+  const [editingTournament, setEditingTournament] = useState<Tournament | null>(null);
+  const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
+  const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const [applyLoading, setApplyLoading] = useState(false);
+
+  const { state: previewState, requestPreview, reset: resetPreview } =
+    useTournamentChangePreview(editingTournament?.id ?? null);
 
   const fetchTournaments = useCallback(async () => {
     setLoading(true);
@@ -72,6 +93,81 @@ export default function TournamentManagement() {
       setActionLoading(null);
     }
   };
+
+  // ── Edit handlers ─────────────────────────────────────────────────────────
+
+  const openEditModal = (tournament: Tournament) => {
+    setEditingTournament(tournament);
+    setEditDraft({
+      name: tournament.name,
+      description: tournament.description ?? "",
+      rules: "",
+      maxParticipants: tournament.maxParticipants,
+      entryFee: tournament.entryFee,
+      prizePool: tournament.prizePool,
+    });
+    resetPreview();
+  };
+
+  const closeEditModal = () => {
+    setEditingTournament(null);
+    setEditDraft(null);
+    setShowPreviewModal(false);
+    resetPreview();
+  };
+
+  const handlePreviewChanges = () => {
+    if (!editingTournament || !editDraft) return;
+    requestPreview({
+      name: editDraft.name !== editingTournament.name ? editDraft.name : undefined,
+      description:
+        editDraft.description !== (editingTournament.description ?? "")
+          ? editDraft.description
+          : undefined,
+      rules: editDraft.rules || undefined,
+      maxParticipants:
+        editDraft.maxParticipants !== editingTournament.maxParticipants
+          ? editDraft.maxParticipants
+          : undefined,
+      entryFee:
+        editDraft.entryFee !== editingTournament.entryFee ? editDraft.entryFee : undefined,
+      prizePool:
+        editDraft.prizePool !== editingTournament.prizePool ? editDraft.prizePool : undefined,
+    });
+    setShowPreviewModal(true);
+  };
+
+  const handleApplyChanges = async () => {
+    if (!editingTournament) return;
+    setApplyLoading(true);
+    setError(null);
+    try {
+      // Placeholder: replace with api.updateTournament(editingTournament.id, editDraft)
+      await new Promise<void>((r) => setTimeout(r, 600));
+      setTournaments((prev) =>
+        prev.map((t) =>
+          t.id === editingTournament.id
+            ? {
+                ...t,
+                name: editDraft?.name ?? t.name,
+                description: editDraft?.description || t.description,
+                maxParticipants: editDraft?.maxParticipants ?? t.maxParticipants,
+                entryFee: editDraft?.entryFee ?? t.entryFee,
+                prizePool: editDraft?.prizePool ?? t.prizePool,
+              }
+            : t
+        )
+      );
+      closeEditModal();
+    } catch (err) {
+      setError(`Failed to apply changes: ${(err as Error).message}`);
+    } finally {
+      setApplyLoading(false);
+    }
+  };
+
+  const canEdit = (status: TournamentStatus) =>
+    ["draft", "registration_open"].includes(status);
 
   const canCancel = (status: TournamentStatus) =>
     ["draft", "registration_open", "registration_closed"].includes(status);
@@ -153,6 +249,137 @@ export default function TournamentManagement() {
           </div>
         )}
 
+        {/* Edit modal — drives TournamentChangePreviewModal */}
+        {editingTournament && editDraft && !showPreviewModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Edit ${editingTournament.name}`}
+          >
+            <Card className="w-full max-w-lg shadow-2xl border-2">
+              <CardHeader>
+                <CardTitle>Edit Tournament</CardTitle>
+                <CardDescription>
+                  Adjust fields below, then click "Preview changes" to see a
+                  before/after diff before applying.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <label htmlFor="edit-name" className="text-sm font-medium">
+                    Name
+                  </label>
+                  <Input
+                    id="edit-name"
+                    value={editDraft.name}
+                    onChange={(e) =>
+                      setEditDraft((d) => d && { ...d, name: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="edit-description" className="text-sm font-medium">
+                    Description
+                  </label>
+                  <textarea
+                    id="edit-description"
+                    value={editDraft.description}
+                    onChange={(e) =>
+                      setEditDraft((d) => d && { ...d, description: e.target.value })
+                    }
+                    rows={2}
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="edit-rules" className="text-sm font-medium">
+                    Rules
+                  </label>
+                  <textarea
+                    id="edit-rules"
+                    value={editDraft.rules}
+                    onChange={(e) =>
+                      setEditDraft((d) => d && { ...d, rules: e.target.value })
+                    }
+                    rows={3}
+                    placeholder="Tournament rules text…"
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label htmlFor="edit-max-participants" className="text-sm font-medium">
+                      Max players
+                    </label>
+                    <Input
+                      id="edit-max-participants"
+                      type="number"
+                      min={2}
+                      max={1024}
+                      value={editDraft.maxParticipants}
+                      onChange={(e) =>
+                        setEditDraft((d) =>
+                          d && { ...d, maxParticipants: Number(e.target.value) }
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="edit-entry-fee" className="text-sm font-medium">
+                      Entry fee
+                    </label>
+                    <Input
+                      id="edit-entry-fee"
+                      type="number"
+                      min={0}
+                      value={editDraft.entryFee}
+                      onChange={(e) =>
+                        setEditDraft((d) => d && { ...d, entryFee: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="edit-prize-pool" className="text-sm font-medium">
+                      Prize pool
+                    </label>
+                    <Input
+                      id="edit-prize-pool"
+                      type="number"
+                      min={0}
+                      value={editDraft.prizePool}
+                      onChange={(e) =>
+                        setEditDraft((d) => d && { ...d, prizePool: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                </div>
+              </CardContent>
+              <CardFooter className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={closeEditModal}>
+                  Cancel
+                </Button>
+                <Button variant="primary" onClick={handlePreviewChanges}>
+                  Preview changes →
+                </Button>
+              </CardFooter>
+            </Card>
+          </div>
+        )}
+
+        {/* Change preview modal */}
+        {showPreviewModal && (
+          <TournamentChangePreviewModal
+            previewState={previewState}
+            onConfirm={handleApplyChanges}
+            onCancel={() => {
+              setShowPreviewModal(false);
+              resetPreview();
+            }}
+            applying={applyLoading}
+          />
+        )}
+
         {/* Tournament list */}
         {loading ? (
           <div className="p-8 text-center text-xl font-medium text-muted-foreground">
@@ -199,10 +426,21 @@ export default function TournamentManagement() {
                     </div>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Starts: {tournament.startTime ? formatDate(tournament.startTime) : "—"}
+                    Starts: {tournament.startTime ? <EventTime date={tournament.startTime} mode="datetime" /> : "—"}
                   </p>
                 </CardContent>
-                <CardFooter className="pt-0">
+                <CardFooter className="pt-0 flex flex-col gap-2">
+                  {canEdit(tournament.status) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full"
+                      onClick={() => openEditModal(tournament)}
+                      disabled={actionLoading !== null}
+                    >
+                      Edit & preview changes
+                    </Button>
+                  )}
                   {canCancel(tournament.status) ? (
                     <Button
                       variant="secondary"

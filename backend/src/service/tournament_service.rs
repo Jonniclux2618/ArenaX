@@ -815,31 +815,12 @@ impl TournamentService {
         &self,
         request: &CreateTournamentRequest,
     ) -> Result<(), ApiError> {
-        if request.name.is_empty() {
-            return Err(ApiError::bad_request("Tournament name is required"));
+        let errors = TournamentRulePackValidator::validate_request(request);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::ValidationFailed(errors))
         }
-
-        if request.max_participants < 2 {
-            return Err(ApiError::bad_request(
-                "Tournament must have at least 2 participants",
-            ));
-        }
-
-        if request.entry_fee < 0 {
-            return Err(ApiError::bad_request("Entry fee cannot be negative"));
-        }
-
-        if request.start_time <= Utc::now() {
-            return Err(ApiError::bad_request("Start time must be in the future"));
-        }
-
-        if request.registration_deadline >= request.start_time {
-            return Err(ApiError::bad_request(
-                "Registration deadline must be before start time",
-            ));
-        }
-
-        Ok(())
     }
 
     async fn validate_tournament_join(
@@ -3439,6 +3420,155 @@ impl TournamentService {
             months,
             total_entry_fee_revenue,
             total_prize_distributed,
+        })
+    }
+
+    // ─── Organizer change preview ───────────────────────────────────────────
+
+    /// Dry-run diff between the current published snapshot and a proposed edit.
+    ///
+    /// Computes the before/after diff for schedule, rules, and capacity fields.
+    /// Returns the number of registered players currently in the tournament and
+    /// whether the proposed changes require explicit organizer confirmation.
+    ///
+    /// This method performs **no mutation**. It is safe to call repeatedly
+    /// (idempotent) and never affects tournament state, participants, payments,
+    /// or notifications.
+    pub async fn preview_tournament_changes(
+        &self,
+        tournament_id: Uuid,
+        req: crate::models::tournament::TournamentChangePreviewRequest,
+    ) -> Result<crate::models::tournament::TournamentChangePreview, ApiError> {
+        use crate::models::tournament::{
+            FieldDiff, TournamentChangePreview, TournamentConfigPreview, TournamentRulesSnapshot,
+        };
+
+        // ── 1. Fetch the published tournament row ─────────────────────────
+        let published: Tournament = sqlx::query_as::<_, Tournament>(
+            "SELECT * FROM tournaments WHERE id = $1",
+        )
+        .bind(tournament_id)
+        .fetch_optional(&self.db_pool)
+        .await
+        .map_err(ApiError::database_error)?
+        .ok_or_else(|| ApiError::not_found("Tournament not found"))?;
+
+        // ── 2. Count registered (active) participants ─────────────────────
+        let registered_player_count: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM tournament_participants
+            WHERE tournament_id = $1
+              AND status NOT IN ('withdrawn', 'disqualified')
+            "#,
+        )
+        .bind(tournament_id)
+        .fetch_one(&self.db_pool)
+        .await
+        .map_err(ApiError::database_error)?;
+
+        // ── 3. Build the proposed configuration from the request overlay ──
+        let proposed = Tournament {
+            name: req.name.clone().unwrap_or_else(|| published.name.clone()),
+            description: req.description.clone().or_else(|| published.description.clone()),
+            rules: req.rules.clone().or_else(|| published.rules.clone()),
+            max_participants: req.max_participants.unwrap_or(published.max_participants),
+            start_time: req.start_time.unwrap_or(published.start_time),
+            registration_deadline: req
+                .registration_deadline
+                .unwrap_or(published.registration_deadline),
+            end_time: req.end_time.or(published.end_time),
+            entry_fee: req.entry_fee.unwrap_or(published.entry_fee),
+            prize_pool: req.prize_pool.unwrap_or(published.prize_pool),
+            // All other fields are inherited unchanged from the published row.
+            ..published.clone()
+        };
+
+        // ── 4. Validate the proposed config ───────────────────────────────
+        let config_preview = TournamentConfigPreview::preview(&proposed);
+        let validation_errors = config_preview.errors.clone();
+
+        // ── 5. Build the before/after diff ────────────────────────────────
+        let mut diff: Vec<FieldDiff> = Vec::new();
+        let mut affected_categories: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+
+        // Helper: push a diff entry when before != after.
+        macro_rules! diff_field {
+            ($field:expr, $category:expr, $before:expr, $after:expr) => {{
+                let before_s = $before.to_string();
+                let after_s = $after.to_string();
+                if before_s != after_s {
+                    affected_categories.insert($category.to_string());
+                    diff.push(FieldDiff {
+                        field: $field.to_string(),
+                        category: $category.to_string(),
+                        before: before_s,
+                        after: after_s,
+                    });
+                }
+            }};
+        }
+
+        diff_field!("name", "rules", published.name, proposed.name);
+        diff_field!(
+            "description",
+            "rules",
+            published.description.as_deref().unwrap_or(""),
+            proposed.description.as_deref().unwrap_or("")
+        );
+        diff_field!(
+            "rules",
+            "rules",
+            published.rules.as_deref().unwrap_or(""),
+            proposed.rules.as_deref().unwrap_or("")
+        );
+        diff_field!("max_participants", "capacity", published.max_participants, proposed.max_participants);
+        diff_field!("start_time", "schedule", published.start_time, proposed.start_time);
+        diff_field!(
+            "registration_deadline",
+            "schedule",
+            published.registration_deadline,
+            proposed.registration_deadline
+        );
+        diff_field!(
+            "end_time",
+            "schedule",
+            published.end_time.map(|t| t.to_string()).unwrap_or_default(),
+            proposed.end_time.map(|t| t.to_string()).unwrap_or_default()
+        );
+        diff_field!("entry_fee", "fees", published.entry_fee, proposed.entry_fee);
+        diff_field!("prize_pool", "fees", published.prize_pool, proposed.prize_pool);
+
+        // ── 6. Determine whether confirmation is required ─────────────────
+        // Confirmation is required whenever there are registered players AND
+        // at least one participant-visible category changed.
+        let participant_visible: &[&str] = &["schedule", "rules", "capacity", "fees"];
+        let requires_confirmation = registered_player_count > 0
+            && affected_categories
+                .iter()
+                .any(|c| participant_visible.contains(&c.as_str()));
+
+        // ── 7. Capture the published snapshot hash ────────────────────────
+        let published_snapshot_hash = TournamentRulesSnapshot::capture(&published).hash;
+
+        // ── 8. Proposed snapshot (None when invalid) ──────────────────────
+        let proposed_snapshot = config_preview.rules_snapshot;
+
+        let mut affected_categories_sorted: Vec<String> =
+            affected_categories.into_iter().collect();
+        affected_categories_sorted.sort();
+
+        Ok(TournamentChangePreview {
+            tournament_id,
+            valid: config_preview.valid,
+            validation_errors,
+            diff,
+            registered_player_count,
+            requires_confirmation,
+            affected_categories: affected_categories_sorted,
+            published_snapshot_hash,
+            proposed_snapshot,
         })
     }
 }

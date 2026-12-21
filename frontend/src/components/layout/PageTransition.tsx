@@ -1,7 +1,8 @@
 'use client'
 
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { AnimatePresence, motion } from 'framer-motion'
 import { usePathname } from 'next/navigation'
+import { useReducedMotion } from '@/hooks/useReducedMotion'
 
 interface PageTransitionProps {
   children: React.ReactNode

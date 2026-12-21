@@ -72,3 +72,32 @@ Focused automated coverage verifies:
 - failure handling when a snapshot is missing or malformed, and
 - replay/concurrency behavior: re-running against a started bracket does not
   modify it.
+
+## Operator seeding overrides (issue #444)
+
+Bracket administration is keyboard-operable end to end and drag-free: an
+operator can pick up a participant with Enter/Space, move it with the arrow
+keys, review the pending order, and confirm the save — no pointer input is
+required, and every state change is announced to assistive technology.
+
+- **Route** — `PUT /api/tournaments/{id}/seeding`, owned by the Rust backend
+  tournament service (see `docs/route-owner-map.json`). The handler enforces
+  the `admin`/`super_admin`/`organizer` principal set that may create
+  tournaments, because the shared authorization policy cannot prefix-match a
+  parameterized `{id}` route.
+- **Plan contract** — the body carries `seeding: [{ playerId, seed }]`, where
+  `playerId` addresses the participant's user id. A plan is accepted only when
+  it covers the roster exactly once: full coverage, no duplicate participants,
+  no duplicate or out-of-range seeds. Violations answer `400` with the offending
+  participant or seed named, so a stale client cannot silently drop a
+  participant from the bracket.
+- **Lifecycle** — seeding is mutable while the tournament is draft, upcoming or
+  in registration, and locked afterwards; a save against a started bracket
+  answers `409` and never mutates placement, preserving the "re-seeding never
+  modifies a started bracket" guarantee above.
+- **Retries** — applying a plan writes each participant's `seed_number`
+  independently, so replaying the same plan rewrites the same values and returns
+  the same echoed summary: the operation is idempotent and safe to retry.
+- **Audit** — each successful save logs `actor`, `tournament_id` and entry count
+  (operator identity and counts only; no participant personal data beyond the
+  roster ids the operator submitted).

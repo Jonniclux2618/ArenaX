@@ -549,19 +549,6 @@ pub async fn redeem_evidence_download(
         .content_type(content_type)
         .body(bytes))
 }
-    cfg.service(
-        web::scope("/matches").service(
-            web::scope("/{id}/dispute")
-                .route("", web::get().to(get_match_dispute))
-                .route("/evidence", web::post().to(upload_dispute_evidence))
-                .route("/evidence", web::get().to(get_dispute_evidence))
-                .route("/evidence/download-link", web::post().to(issue_evidence_download_link))
-                .route("/evidence/download", web::post().to(redeem_evidence_download))
-                .route("/evidence/custody", web::get().to(get_evidence_custody))
-                .route("/evidence/legal-hold", web::put().to(set_evidence_legal_hold)),
-        ),
-    );
-}
 
 pub fn configure_routes(cfg: &mut web::ServiceConfig) {
     cfg.service(

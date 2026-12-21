@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useMatchTabStatus } from "@/hooks/useMatchTabStatus";
+import { EventTime } from "@/components/common/EventTime";
 
 function isValidHttpUrl(value: string): boolean {
   try {
@@ -144,10 +145,13 @@ export function MatchDetailView({
       <AriaLiveRegion message={politeMessage} ariaLive="polite" />
       <AriaLiveRegion message={assertiveMessage} ariaLive="assertive" />
       {isDisputed && (
-        <div className="flex flex-col gap-2 rounded-lg border border-warning/50 bg-warning/10 p-4">
+        <div className="flex flex-col gap-2 rounded-lg border border-warning/50 bg-warning/10 p-4" data-status="disputed">
           <div className="flex items-center gap-2 text-warning font-semibold text-lg">
-            <AlertTriangle className="h-5 w-5" />
-            Under Review
+            <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+            <span>Under Review</span>
+            <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-warning/50 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide">
+              <span aria-hidden="true">!</span> Disputed
+            </span>
           </div>
           <p className="text-sm text-muted-foreground">
             This match is currently under dispute review. An admin will evaluate
@@ -158,7 +162,7 @@ export function MatchDetailView({
               <Calendar className="h-4 w-4" />
               Dispute deadline:{" "}
               <span className="font-medium">
-                {new Date(match.disputeDeadline).toLocaleString()}
+                <EventTime date={match.disputeDeadline} mode="datetime" />
               </span>
             </p>
           )}
@@ -189,12 +193,27 @@ export function MatchDetailView({
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle className="text-2xl">{match.tournamentName}</CardTitle>
+              <div className="flex items-center gap-2 flex-wrap">
+                <CardTitle className="text-2xl">{match.tournamentName}</CardTitle>
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold uppercase tracking-wide",
+                    match.status === "completed" && "bg-green-100 text-green-800 border-green-300 dark:bg-green-900/40 dark:text-green-100 dark:border-green-700",
+                    match.status === "in_progress" && "bg-blue-100 text-blue-800 border-blue-300 dark:bg-blue-900/40 dark:text-blue-100 dark:border-blue-700",
+                    match.status === "pending" && "bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600",
+                    match.status === "disputed" && "bg-amber-100 text-amber-900 border-amber-400 dark:bg-amber-900/40 dark:text-amber-100 dark:border-amber-700",
+                    match.status === "cancelled" && "bg-red-100 text-red-800 border-red-300 dark:bg-red-900/40 dark:text-red-100 dark:border-red-700",
+                  )}
+                  data-status={match.status}
+                  aria-label={`Status: ${match.status.replace("_", " ")}`}
+                >
+                  <span aria-hidden="true">{match.status === "completed" ? "✓" : match.status === "in_progress" ? "▶" : match.status === "disputed" ? "!" : match.status === "cancelled" ? "×" : "◷"}</span>
+                  <span>{match.status.replace("_", " ")}</span>
+                </span>
+              </div>
               <p className="text-muted-foreground mt-1">
                 {match.gameType} •{" "}
-                {match.completedAt
-                  ? new Date(match.completedAt).toLocaleDateString()
-                  : "In Progress"}
+                {match.completedAt ? <EventTime date={match.completedAt} mode="date" /> : "In Progress"}
               </p>
             </div>
             <div className="flex gap-2">

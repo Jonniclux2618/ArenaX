@@ -111,6 +111,8 @@ export const defaultSettings: UserSettings = {
     tournamentUpdate: true,
     prizeWinnings: true,
     systemAnnouncement: true,
+    clubAnnouncements: true,
+    clubAnnouncementAcknowledgements: false,
     marketing: false,
     channels: ["push", "in-app"],
     quietHours: {
@@ -187,6 +189,8 @@ export const mockUserSettings: UserSettings = {
     tournamentUpdate: true,
     prizeWinnings: true,
     systemAnnouncement: true,
+    clubAnnouncements: true,
+    clubAnnouncementAcknowledgements: false,
     marketing: false,
     channels: ["push", "in-app", "email"],
     quietHours: {
@@ -326,6 +330,18 @@ export const notificationTypes = [
     label: "System Announcements",
     description: "Important platform updates",
     icon: "📢",
+  },
+  {
+    key: "clubAnnouncements",
+    label: "Club Announcements",
+    description: "Announcements posted by your club's staff",
+    icon: "📣",
+  },
+  {
+    key: "clubAnnouncementAcknowledgements",
+    label: "Announcement Acknowledgements",
+    description: "Opt in to share read receipts when you acknowledge a club announcement (off by default)",
+    icon: "✅",
   },
   {
     key: "marketing",

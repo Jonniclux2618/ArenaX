@@ -7,6 +7,9 @@ use crate::models::{
     CreateTournamentRequest, JoinTournamentRequest, PaginatedResponse, TournamentParticipant,
     TournamentStatus,
 };
+use crate::models::tournament::{
+    TournamentChangePreview, TournamentChangePreviewRequest,
+};
 use crate::service::tournament_service::TournamentService;
 use actix_web::{web, HttpMessage, HttpRequest, HttpResponse};
 use chrono::{DateTime, Duration, Utc};
@@ -481,6 +484,55 @@ pub async fn get_monthly_revenue_report(
     Ok(HttpResponse::Ok().json(report))
 }
 
+// ─── Change preview ───────────────────────────────────────────────────────────
+
+/// POST /api/tournaments/{id}/preview-changes
+///
+/// Dry-run diff between the published tournament snapshot and a proposed edit.
+/// Returns a before/after diff for schedule, rules, and capacity changes, flags
+/// whether registered players are affected, and signals that explicit
+/// confirmation is required when registered players would be affected.
+///
+/// Requires `admin` or `organizer` role. Performs no mutation.
+pub async fn preview_tournament_changes(
+    svc: web::Data<Arc<TournamentService>>,
+    req: HttpRequest,
+    path: web::Path<Uuid>,
+    body: web::Json<TournamentChangePreviewRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = req
+        .claims()
+        .ok_or_else(|| ApiError::unauthorized("Authentication required"))?;
+
+    let is_privileged = claims.roles.contains(&"admin".to_string())
+        || claims.roles.contains(&"organizer".to_string());
+    if !is_privileged {
+        return Err(ApiError::forbidden(
+            "Only admins or organizers may preview tournament changes",
+        ));
+    }
+
+    let tournament_id = path.into_inner();
+    validate_uuid(&tournament_id.to_string())
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+
+    let actor_id = req
+        .user_id()
+        .ok_or_else(|| ApiError::unauthorized("Authentication required"))?;
+
+    info!(
+        actor_id = %actor_id,
+        tournament_id = %tournament_id,
+        "Organizer previewing tournament changes"
+    );
+
+    let preview = svc
+        .preview_tournament_changes(tournament_id, body.into_inner())
+        .await?;
+
+    Ok(HttpResponse::Ok().json(preview))
+}
+
 // ─── Route configuration ──────────────────────────────────────────────────────
 
 /// Configure all tournament routes under `/tournaments`.
@@ -508,7 +560,8 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
             .route("/{id}/prize-pool", web::get().to(get_tournament_prize_pool))
             .route("/{id}/revenue", web::get().to(get_tournament_revenue))
             .route("/{id}/prize-distribution", web::get().to(get_tournament_prize_distribution))
-            .route("/{id}/financial-report", web::get().to(get_tournament_financial_report)),
+            .route("/{id}/financial-report", web::get().to(get_tournament_financial_report))
+            .route("/{id}/preview-changes", web::post().to(preview_tournament_changes)),
     );
 }
 

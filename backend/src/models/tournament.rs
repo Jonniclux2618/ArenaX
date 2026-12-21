@@ -585,9 +585,50 @@ pub struct TournamentParticipant {
     pub final_rank: Option<i32>,
     pub prize_amount: Option<i64>,
     pub prize_currency: Option<String>,
+    pub awarded: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "text")]
+#[serde(rename_all = "snake_case")]
+pub enum ParticipantStatus {
+    Registered,
+    CheckedIn,
+    Active,
+    Eliminated,
+    Disqualified,
+    Withdrawn,
+}
+
+impl std::fmt::Display for ParticipantStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParticipantStatus::Registered => write!(f, "registered"),
+            ParticipantStatus::CheckedIn => write!(f, "checked_in"),
+            ParticipantStatus::Active => write!(f, "active"),
+            ParticipantStatus::Eliminated => write!(f, "eliminated"),
+            ParticipantStatus::Disqualified => write!(f, "disqualified"),
+            ParticipantStatus::Withdrawn => write!(f, "withdrawn"),
+        }
+    }
+}
+
+impl From<String> for ParticipantStatus {
+    fn from(s: String) -> Self {
+        match s.as_str() {
+            "registered" => ParticipantStatus::Registered,
+            "checked_in" => ParticipantStatus::CheckedIn,
+            "active" => ParticipantStatus::Active,
+            "eliminated" => ParticipantStatus::Eliminated,
+            "disqualified" => ParticipantStatus::Disqualified,
+            "withdrawn" => ParticipantStatus::Withdrawn,
+            _ => ParticipantStatus::Registered,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "text")]
 #[serde(rename_all = "snake_case")]
 pub enum BracketType {
     SingleElimination,
@@ -596,69 +637,92 @@ pub enum BracketType {
     Swiss,
 }
 
-impl BracketType {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            BracketType::SingleElimination => "single_elimination",
-            BracketType::DoubleElimination => "double_elimination",
-            BracketType::RoundRobin => "round_robin",
-            BracketType::Swiss => "swiss",
-        }
-    }
-}
-
 impl std::fmt::Display for BracketType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Numeric participant lifecycle stored in `tournament_participants.status`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ParticipantStatus {
-    Pending = 1,
-    Paid = 2,
-    Active = 3,
-    Eliminated = 4,
-    Withdrawn = 5,
-    Disqualified = 6,
-}
-
-impl From<i16> for ParticipantStatus {
-    fn from(value: i16) -> Self {
-        match value {
-            2 => ParticipantStatus::Paid,
-            3 => ParticipantStatus::Active,
-            4 => ParticipantStatus::Eliminated,
-            5 => ParticipantStatus::Withdrawn,
-            6 => ParticipantStatus::Disqualified,
-            _ => ParticipantStatus::Pending,
+        match self {
+            BracketType::SingleElimination => write!(f, "single_elimination"),
+            BracketType::DoubleElimination => write!(f, "double_elimination"),
+            BracketType::RoundRobin => write!(f, "round_robin"),
+            BracketType::Swiss => write!(f, "swiss"),
         }
     }
 }
 
-impl From<ParticipantStatus> for i16 {
-    fn from(status: ParticipantStatus) -> Self {
-        status as i16
+impl Default for BracketType {
+    fn default() -> Self {
+        BracketType::SingleElimination
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JoinTournamentRequest {
+    pub payment_method: String,
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrizePool {
-    pub amount: i64,
+    pub total_amount: i64,
     pub currency: String,
+    pub distribution: Vec<PrizeDistribution>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrizeDistribution {
+    pub rank: i32,
+    pub amount: i64,
+    pub percentage: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct TournamentMatch {
+    pub id: uuid::Uuid,
+    pub tournament_id: uuid::Uuid,
+    pub round: i32,
+    pub position: i32,
+    pub player1_id: Option<uuid::Uuid>,
+    pub player2_id: Option<uuid::Uuid>,
+    pub winner_id: Option<uuid::Uuid>,
+    pub status: TournamentMatchStatus,
+    pub scheduled_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "text")]
 #[serde(rename_all = "snake_case")]
-pub enum RoundType {
-    Winners,
-    Losers,
-    GrandFinal,
-    Group,
+pub enum TournamentMatchStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Disputed,
+    Cancelled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+impl std::fmt::Display for MatchStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TournamentMatchStatus::Pending => write!(f, "pending"),
+            TournamentMatchStatus::InProgress => write!(f, "in_progress"),
+            TournamentMatchStatus::Completed => write!(f, "completed"),
+            TournamentMatchStatus::Disputed => write!(f, "disputed"),
+            TournamentMatchStatus::Cancelled => write!(f, "cancelled"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct TournamentRound {
+    pub id: uuid::Uuid,
+    pub tournament_id: uuid::Uuid,
+    pub round_number: i32,
+    pub status: RoundStatus,
+    pub started_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "text")]
 #[serde(rename_all = "snake_case")]
 pub enum RoundStatus {
     Pending,
@@ -666,50 +730,367 @@ pub enum RoundStatus {
     Completed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct TournamentRound {
-    pub id: Uuid,
-    pub tournament_id: Uuid,
-    pub round_number: i32,
-    pub round_type: RoundType,
-    pub status: RoundStatus,
-    pub starts_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct TournamentMatch {
-    pub id: Uuid,
-    pub tournament_id: Uuid,
-    pub round_id: Uuid,
-    pub match_number: i32,
-    pub player1_id: Option<Uuid>,
-    pub player2_id: Option<Uuid>,
-    pub winner_id: Option<Uuid>,
-    pub status: String,
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "text")]
+#[serde(rename_all = "snake_case")]
+pub enum RoundType {
+    WinnersBracket,
+    LosersBracket,
+    Finals,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TournamentStanding {
-    pub user_id: Uuid,
-    pub username: String,
     pub rank: i32,
-    pub points: i64,
-    pub matches_played: i32,
-    pub matches_won: i32,
+    pub user_id: uuid::Uuid,
+    pub username: String,
+    pub wins: i32,
+    pub losses: i32,
+    pub points: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TournamentListResponse {
-    pub tournaments: Vec<TournamentResponse>,
+    pub tournaments: Vec<Tournament>,
     pub total: i64,
-    pub page: i32,
-    pub limit: i32,
+    pub page: i64,
+    pub per_page: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
-pub struct JoinTournamentRequest {
-    #[validate(length(min = 3, max = 255))]
-    pub team_name: Option<String>,
-    #[validate(length(min = 1))]
-    pub roster: Vec<Uuid>,
+// ─── Organizer change preview ─────────────────────────────────────────────────
+
+/// Proposed edits an organizer wants to preview before applying.
+///
+/// Only fields present here are diffed; absent fields are treated as unchanged.
+/// The endpoint runs the same validation as the create/update path without
+/// committing anything.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TournamentChangePreviewRequest {
+    /// Proposed new name (None → unchanged).
+    pub name: Option<String>,
+    /// Proposed new description.
+    pub description: Option<String>,
+    /// Proposed new rules text.
+    pub rules: Option<String>,
+    /// Proposed new max_participants (capacity change).
+    pub max_participants: Option<i32>,
+    /// Proposed new start_time (schedule change).
+    pub start_time: Option<chrono::DateTime<chrono::Utc>>,
+    /// Proposed new registration_deadline (schedule change).
+    pub registration_deadline: Option<chrono::DateTime<chrono::Utc>>,
+    /// Proposed new end_time (schedule change).
+    pub end_time: Option<chrono::DateTime<chrono::Utc>>,
+    /// Proposed new entry_fee.
+    pub entry_fee: Option<i64>,
+    /// Proposed new prize_pool.
+    pub prize_pool: Option<i64>,
+}
+
+/// A single field diff entry.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FieldDiff {
+    /// Human-readable field name shown to the organizer.
+    pub field: String,
+    /// Machine-readable category: `"schedule"`, `"rules"`, `"capacity"`, `"fees"`.
+    pub category: String,
+    /// Published value as a display string.
+    pub before: String,
+    /// Proposed value as a display string.
+    pub after: String,
+}
+
+/// Result of the organizer preview endpoint.
+///
+/// Callers should block applying the change when
+/// `requires_confirmation` is `true` until the organizer has explicitly
+/// acknowledged that registered players will be affected.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TournamentChangePreview {
+    /// Tournament id the diff applies to.
+    pub tournament_id: uuid::Uuid,
+    /// True if the proposed configuration passes create-path validation.
+    pub valid: bool,
+    /// Validation errors (empty when `valid`).
+    pub validation_errors: Vec<String>,
+    /// Per-field before/after diff (only changed fields).
+    pub diff: Vec<FieldDiff>,
+    /// How many registered (non-withdrawn/non-disqualified) participants exist.
+    pub registered_player_count: i64,
+    /// True when at least one of the changed fields (schedule, rules, capacity,
+    /// or fees) affects existing registered players — the organizer must
+    /// explicitly confirm before the edit is applied.
+    pub requires_confirmation: bool,
+    /// Categories that changed and affect registered players.
+    pub affected_categories: Vec<String>,
+    /// Stable content hash of the published rules snapshot before the edit.
+    pub published_snapshot_hash: String,
+    /// Rules snapshot the proposed config would produce (None when invalid).
+    pub proposed_snapshot: Option<TournamentRulesSnapshot>,
+}
+
+#[cfg(test)]
+mod tournament_change_preview_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn base_tournament() -> Tournament {
+        Tournament {
+            id: Uuid::new_v4(),
+            name: "Weekly Cup".to_string(),
+            description: Some("A weekly tournament".to_string()),
+            game: "chess".to_string(),
+            max_participants: 16,
+            entry_fee: 1000,
+            entry_fee_currency: "USD".to_string(),
+            prize_pool: 10000,
+            prize_pool_currency: "USD".to_string(),
+            status: TournamentStatus::RegistrationOpen,
+            start_time: Utc.with_ymd_and_hms(2030, 6, 1, 18, 0, 0).unwrap(),
+            end_time: Some(Utc.with_ymd_and_hms(2030, 6, 2, 18, 0, 0).unwrap()),
+            registration_deadline: Utc.with_ymd_and_hms(2030, 5, 31, 18, 0, 0).unwrap(),
+            created_by: Some(Uuid::new_v4()),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            bracket_type: BracketType::SingleElimination,
+            rules: Some("No cheating".to_string()),
+            min_skill_level: None,
+            max_skill_level: None,
+            cleaned_up_at: None,
+            timezone: "UTC".to_string(),
+            display_utc_offset_seconds: 0,
+        }
+    }
+
+    // ── TournamentConfigPreview ───────────────────────────────────────────────
+
+    #[test]
+    fn valid_config_produces_valid_preview() {
+        let t = base_tournament();
+        let preview = TournamentConfigPreview::preview(&t);
+        assert!(preview.valid, "expected valid, errors: {:?}", preview.errors);
+        assert!(preview.errors.is_empty());
+        assert!(preview.bracket.is_some());
+        assert!(preview.fees.is_some());
+        assert!(preview.rules_snapshot.is_some());
+    }
+
+    #[test]
+    fn empty_name_is_invalid() {
+        let mut t = base_tournament();
+        t.name = "".to_string();
+        let preview = TournamentConfigPreview::preview(&t);
+        assert!(!preview.valid);
+        assert!(preview.errors.iter().any(|e| e.contains("name")));
+    }
+
+    #[test]
+    fn empty_game_is_invalid() {
+        let mut t = base_tournament();
+        t.game = "   ".to_string();
+        let preview = TournamentConfigPreview::preview(&t);
+        assert!(!preview.valid);
+        assert!(preview.errors.iter().any(|e| e.contains("game")));
+    }
+
+    #[test]
+    fn max_participants_less_than_two_is_invalid() {
+        let mut t = base_tournament();
+        t.max_participants = 1;
+        let preview = TournamentConfigPreview::preview(&t);
+        assert!(!preview.valid);
+        assert!(preview.errors.iter().any(|e| e.contains("max_participants")));
+    }
+
+    #[test]
+    fn negative_entry_fee_is_invalid() {
+        let mut t = base_tournament();
+        t.entry_fee = -1;
+        let preview = TournamentConfigPreview::preview(&t);
+        assert!(!preview.valid);
+        assert!(preview.errors.iter().any(|e| e.contains("entry_fee")));
+    }
+
+    #[test]
+    fn registration_deadline_after_start_is_invalid() {
+        let mut t = base_tournament();
+        t.registration_deadline = t.start_time + chrono::Duration::hours(1);
+        let preview = TournamentConfigPreview::preview(&t);
+        assert!(!preview.valid);
+        assert!(preview.errors.iter().any(|e| e.contains("registration_deadline")));
+    }
+
+    #[test]
+    fn end_time_before_start_is_invalid() {
+        let mut t = base_tournament();
+        t.end_time = Some(t.start_time - chrono::Duration::hours(1));
+        let preview = TournamentConfigPreview::preview(&t);
+        assert!(!preview.valid);
+        assert!(preview.errors.iter().any(|e| e.contains("end_time")));
+    }
+
+    #[test]
+    fn invalid_skill_range_is_invalid() {
+        let mut t = base_tournament();
+        t.min_skill_level = Some(100);
+        t.max_skill_level = Some(50);
+        let preview = TournamentConfigPreview::preview(&t);
+        assert!(!preview.valid);
+        assert!(preview.errors.iter().any(|e| e.contains("skill_level")));
+    }
+
+    #[test]
+    fn invalid_config_produces_no_bracket_or_fees() {
+        let mut t = base_tournament();
+        t.name = String::new();
+        let preview = TournamentConfigPreview::preview(&t);
+        assert!(preview.bracket.is_none());
+        assert!(preview.fees.is_none());
+        assert!(preview.rules_snapshot.is_none());
+    }
+
+    #[test]
+    fn single_elimination_bracket_rounds_are_correct() {
+        let mut t = base_tournament();
+        t.max_participants = 16;
+        t.bracket_type = BracketType::SingleElimination;
+        let preview = TournamentConfigPreview::preview(&t);
+        let b = preview.bracket.unwrap();
+        assert_eq!(b.rounds, 4); // log2(16) = 4
+        assert_eq!(b.byes, 0);
+    }
+
+    #[test]
+    fn single_elimination_with_non_power_of_two_has_byes() {
+        let mut t = base_tournament();
+        t.max_participants = 10;
+        t.bracket_type = BracketType::SingleElimination;
+        let preview = TournamentConfigPreview::preview(&t);
+        let b = preview.bracket.unwrap();
+        // next_power_of_two(10) = 16; byes = 16 - 10 = 6
+        assert_eq!(b.byes, 6);
+        assert_eq!(b.rounds, 4);
+    }
+
+    #[test]
+    fn round_robin_rounds_equal_participants_minus_one() {
+        let mut t = base_tournament();
+        t.max_participants = 8;
+        t.bracket_type = BracketType::RoundRobin;
+        let preview = TournamentConfigPreview::preview(&t);
+        let b = preview.bracket.unwrap();
+        assert_eq!(b.rounds, 7);
+        assert_eq!(b.byes, 0);
+    }
+
+    #[test]
+    fn fees_gross_entry_fees_is_capacity_times_entry_fee() {
+        let mut t = base_tournament();
+        t.max_participants = 8;
+        t.entry_fee = 500;
+        let preview = TournamentConfigPreview::preview(&t);
+        let f = preview.fees.unwrap();
+        assert_eq!(f.gross_entry_fees, 4000);
+    }
+
+    // ── TournamentRulesSnapshot ───────────────────────────────────────────────
+
+    #[test]
+    fn snapshot_hash_is_stable_for_same_config() {
+        let t = base_tournament();
+        let s1 = TournamentRulesSnapshot::capture(&t);
+        let s2 = TournamentRulesSnapshot::capture(&t);
+        assert_eq!(s1.hash, s2.hash);
+    }
+
+    #[test]
+    fn snapshot_hash_changes_when_rules_change() {
+        let t1 = base_tournament();
+        let mut t2 = base_tournament();
+        t2.rules = Some("New rules".to_string());
+        let s1 = TournamentRulesSnapshot::capture(&t1);
+        let s2 = TournamentRulesSnapshot::capture(&t2);
+        assert_ne!(s1.hash, s2.hash);
+    }
+
+    #[test]
+    fn snapshot_hash_changes_when_capacity_changes() {
+        let t1 = base_tournament();
+        let mut t2 = base_tournament();
+        t2.max_participants = 32;
+        let s1 = TournamentRulesSnapshot::capture(&t1);
+        let s2 = TournamentRulesSnapshot::capture(&t2);
+        assert_ne!(s1.hash, s2.hash);
+    }
+
+    #[test]
+    fn snapshot_hash_changes_when_schedule_changes() {
+        let t1 = base_tournament();
+        let mut t2 = base_tournament();
+        t2.start_time = Utc.with_ymd_and_hms(2030, 7, 1, 18, 0, 0).unwrap();
+        let s1 = TournamentRulesSnapshot::capture(&t1);
+        let s2 = TournamentRulesSnapshot::capture(&t2);
+        assert_ne!(s1.hash, s2.hash);
+    }
+
+    #[test]
+    fn snapshot_verify_passes_for_unmodified_snapshot() {
+        let t = base_tournament();
+        let s = TournamentRulesSnapshot::capture(&t);
+        assert!(s.verify());
+    }
+
+    #[test]
+    fn snapshot_verify_fails_after_hash_tampered() {
+        let t = base_tournament();
+        let mut s = TournamentRulesSnapshot::capture(&t);
+        s.hash = "tampered_hash".to_string();
+        assert!(!s.verify());
+    }
+
+    #[test]
+    fn snapshot_differs_from_detects_changed_config() {
+        let t1 = base_tournament();
+        let mut t2 = base_tournament();
+        t2.rules = Some("Updated rules".to_string());
+        let s = TournamentRulesSnapshot::capture(&t1);
+        assert!(s.differs_from(&t2));
+    }
+
+    #[test]
+    fn snapshot_differs_from_returns_false_for_same_config() {
+        let t = base_tournament();
+        let s = TournamentRulesSnapshot::capture(&t);
+        assert!(!s.differs_from(&t));
+    }
+
+    // ── FieldDiff equality ────────────────────────────────────────────────────
+
+    #[test]
+    fn field_diff_equality() {
+        let d1 = FieldDiff {
+            field: "rules".to_string(),
+            category: "rules".to_string(),
+            before: "old".to_string(),
+            after: "new".to_string(),
+        };
+        let d2 = d1.clone();
+        assert_eq!(d1, d2);
+    }
+
+    #[test]
+    fn field_diff_inequality_on_different_values() {
+        let d1 = FieldDiff {
+            field: "rules".to_string(),
+            category: "rules".to_string(),
+            before: "old".to_string(),
+            after: "new".to_string(),
+        };
+        let d2 = FieldDiff {
+            field: "rules".to_string(),
+            category: "rules".to_string(),
+            before: "old".to_string(),
+            after: "other".to_string(),
+        };
+        assert_ne!(d1, d2);
+    }
 }

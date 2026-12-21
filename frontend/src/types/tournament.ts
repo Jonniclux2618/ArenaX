@@ -190,3 +190,63 @@ export interface TournamentFilters {
   page?: number;
   limit?: number;
 }
+
+// ── Organizer change preview ──────────────────────────────────────────────────
+
+/** Proposed edits an organizer wants to preview before applying. */
+export interface TournamentChangePreviewRequest {
+  name?: string;
+  description?: string;
+  rules?: string;
+  maxParticipants?: number;
+  startTime?: string;
+  registrationDeadline?: string;
+  endTime?: string;
+  entryFee?: number;
+  prizePool?: number;
+}
+
+/** A single field diff entry returned by the preview endpoint. */
+export interface FieldDiff {
+  /** Human-readable field name, e.g. "max_participants". */
+  field: string;
+  /**
+   * Machine-readable category: "schedule" | "rules" | "capacity" | "fees".
+   * Used to decide whether registered players are affected.
+   */
+  category: 'schedule' | 'rules' | 'capacity' | 'fees' | string;
+  /** Published (current) value as a display string. */
+  before: string;
+  /** Proposed value as a display string. */
+  after: string;
+}
+
+/**
+ * Response from POST /api/tournaments/{id}/preview-changes.
+ *
+ * When `requiresConfirmation` is true the UI must show an explicit
+ * confirmation gate before allowing the edit to be submitted.
+ */
+export interface TournamentChangePreview {
+  tournamentId: string;
+  valid: boolean;
+  validationErrors: string[];
+  diff: FieldDiff[];
+  registeredPlayerCount: number;
+  requiresConfirmation: boolean;
+  affectedCategories: string[];
+  publishedSnapshotHash: string;
+  proposedSnapshot: TournamentRulesSnapshot | null;
+}
+
+/** Subset of the server-side TournamentRulesSnapshot exposed to the frontend. */
+export interface TournamentRulesSnapshot {
+  version: number;
+  hash: string;
+  format: { game: string; bracket_type: string; max_participants: number };
+  scoring: { rules: string | null };
+  eligibility: { min_skill_level: number | null; max_skill_level: number | null };
+  timing: { start_time: string; end_time: string | null; registration_deadline: string };
+  fee: { entry_fee: number; entry_fee_currency: string };
+  payout: { prize_pool: number; prize_pool_currency: string };
+}

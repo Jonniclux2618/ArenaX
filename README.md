@@ -121,56 +121,37 @@ A studio integration moves through explicit states: `registered` → `sandbox` �
 
 ### Authorization and Privacy Boundaries
 
-- Every adapter callback is authenticated with an HMAC-SHA256 signature over the raw request body using the studio's `adapterSecret`, sent in `X-ArenaX-Signature` as `t=<unix>,v1=<hex>`. Requests with a missing, malformed, or stale (`> 5 minutes` skew) signature are rejected with `401` and a typed error code.
-- Secrets are never logged or returned after registration; only a key fingerprint is exposed in diagnostics.
-- Adapter payloads carry only the minimum identifiers needed for the event; studios must not forward personal data back to ArenaX beyond the documented fields.
-- Repeated event delivery is safe: adapters deduplicate on `eventId`, and ArenaX retries with exponential backoff and a dead-letter path after the configured attempt limit.
+- Every adapter request is authenticated with the studio's signing key; requests with a missing, unknown, or revoked key are rejected with `401`/`403` and a typed error code.
+- Callback payloads carry only the minimum fields required to process the event; secrets, tokens, and unnecessary personal data are never included in events or logs.
+- Adapter endpoints must be HTTPS; plaintext endpoints are rejected at registration time.
 
-### Local Test Harness and Sandbox Setup
+### Game Integration Compatibility and Deprecation Policy
 
-- A local harness replays signed sample events against a studio adapter, including duplicate-delivery, stale-signature, and failure cases, so studios can validate idempotency and error handling before requesting sandbox access.
-- Sandbox credentials are issued per studio with a distinct `sandbox` signing key; sandbox traffic never reaches production ledgers. Sandbox resets are explicit and audited.
+Game integrations (adapters and game builds) are governed by an explicit compatibility contract so obsolete integrations fail predictably instead of silently misbehaving.
 
-### Certification Checklist
+#### Supported Ranges and Minimum Versions
 
-Before production cutover a studio must demonstrate: signature verification on all callbacks, idempotent handling of duplicate `eventId`s, explicit handling of `4xx`/`5xx` and retry exhaustion, health endpoint reporting, and no secrets in logs. Certification results are recorded against the studio record.
+- Each integration declares its `adapterVersion` and `gameBuildVersion` (semantic versions) at registration and on every adapter request via `X-ArenaX-Adapter-Version` and `X-ArenaX-Game-Build`.
+- ArenaX publishes a supported range per contract major version: a **minimum compatible version** and a **maximum tested version**. Requests below the minimum compatible version are rejected with `426 Upgrade Required` and a typed error naming the minimum required version.
+- Requests above the maximum tested version are accepted but flagged as `untested` in diagnostics so operators can see drift before it becomes breakage.
 
-### Support Escalation and Production Cutover
+#### Warning Windows
 
-- **Escalation:** studios raise integration incidents through the ArenaX support channel with their `studioId` and correlation IDs; ArenaX Integrations triages signing, delivery, and contract issues, and escalates platform outages to on-call.
-- **Cutover:** production cutover requires a certified integration, a rotated production signing key, and a documented rollback plan. Cutover and rollback are audited lifecycle transitions, and telemetry records transition outcomes without logging secrets or personal data.
+- When a version falls inside a **warning window** (within one minor release of the minimum compatible version, or within one minor release of a scheduled sunset), ArenaX emits a `Warning` response header and records a deprecation telemetry event.
+- Warning windows are announced at least 90 days before the minimum compatible version advances, and the announcement is recorded in the integration changelog.
 
-## Handsoff notes
+#### Safe Disable Path for Obsolete Integrations
 
-## Contributing
+- Operators can disable an obsolete integration without deleting its record: `POST /v1/studios/{studioId}/disable` transitions the integration to `deprecated` (or `suspended` for immediate stop) with an actor, timestamp, and reason.
+- While disabled, adapter callbacks are rejected with `410 Gone` and a typed error naming the replacement version, and outbound events are queued rather than dropped so recovery is possible.
+- Re-enabling is an explicit transition back to `sandbox` or `production`; it is never implicit on the next request.
 
-Keep changes surgical and inside the scope of the assigned issue. Do not install dependencies, run builds, or reformat unrelated code as part of a fix.
+#### Diagnostics and Audit
 
-## Handsoff notes
+- Compatibility decisions (accepted, warned, rejected, disabled) are recorded as audit events with the studio ID, versions, and outcome — never with secrets or personal data.
+- Operators can query the current compatibility status of an integration to see its declared versions, supported range, and any active warning window.
 
-<!-- handsoff-issue-22 -->
-- #22: Reconcile provider balances and unresolved payments
+#### Rollout and Recovery
 
-<!-- handsoff-issue-167 -->
-- #167: Propagate request deadlines and cancellation through service calls
-
-<!-- handsoff-issue-169 -->
-- #169: Build retry and dead-letter controls for background jobs
-
-<!-- handsoff-issue-368 -->
-- #368: Add club policy version acceptance records
-
-<!-- handsoff-issue-369 -->
-- #369: Implement versioned player quests with deterministic progress
-
-<!-- handsoff-issue-370 -->
-- #370: Add season-pass progression with auditable reward claims
-
-<!-- handsoff-issue-371 -->
-- #371: Create a player progression ledger for earned unlocks
-
-<!-- handsoff-issue-335 -->
-- #335: Isolate provider callback processing by game and tenant
-
-<!-- handsoff-issue-336 -->
-- #336: Normalize game-specific rank signals into typed evidence
+- New minimum compatible versions roll out in stages: announce, warn, then enforce. Enforcement is reversible by lowering the minimum compatible version while the warning window is still open.
+- Focused automated tests cover the normal path plus boundary (exactly at minimum/maximum), stale-version, disabled-integration, and repeated-request cases, asserting both persisted state and externally observable responses.

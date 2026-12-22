@@ -158,5 +158,8 @@ Game integrations (adapters and game builds) are governed by an explicit compati
 
 ## Handsoff notes
 
-<!-- handsoff-issue-338 -->
-- #338: Create an operator dashboard for game integration failures
+<!-- handsoff-issue-371 -->
+- #371: Create a player progression ledger for earned unlocks
+
+<!-- handsoff-issue-341 -->
+- #341: Establish an authoritative game catalog lifecycle

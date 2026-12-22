@@ -11,6 +11,7 @@ pub mod analytics_retention_tiers;
 pub mod analytics_synthetic_data;
 pub mod account_recovery;
 pub mod api_key_service;
+pub mod studio_key_service;
 pub mod audit_service;
 pub mod auth_service;
 pub mod batch_service;

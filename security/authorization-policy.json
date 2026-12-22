@@ -44,6 +44,13 @@
       "typescript": { "role": "ADMIN", "permission": "moderation:write" }
     },
     {
+      "principal": "admin",
+      "resource": "studio_integration_keys",
+      "action": "manage",
+      "backend": { "path_prefix": "/api/v1/studios", "roles": ["admin", "super_admin"] },
+      "typescript": { "role": "ADMIN", "permission": "system:write" }
+    },
+    {
       "principal": "moderator",
       "resource": "player_suspensions",
       "action": "review",

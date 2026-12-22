@@ -166,3 +166,6 @@ Game integrations (adapters and game builds) are governed by an explicit compati
 
 <!-- handsoff-issue-331 -->
 - #331: Snapshot game rules and version at match creation
+
+<!-- handsoff-issue-332 -->
+- #332: Expose per-game integration health and degradation states

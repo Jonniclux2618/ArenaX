@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "name": "current",
+      "header": "1.1.0",
+      "outcome": "accepted",
+      "deprecated": false
+    },
+    {
+      "name": "current-newer-patch",
+      "header": "1.1.7",
+      "outcome": "accepted",
+      "deprecated": false
+    },
+    {
+      "name": "previous-minor",
+      "header": "1.0.0",
+      "outcome": "accepted",
+      "deprecated": true
+    },
+    {
+      "name": "previous-minor-newer-patch",
+      "header": "1.0.4",
+      "outcome": "accepted",
+      "deprecated": true
+    },
+    {
+      "name": "unsupported-major",
+      "header": "2.0.0",
+      "outcome": "rejected",
+      "errorCode": "unsupported_contract_version",
+      "status": 426
+    },
+    {
+      "name": "unsupported-minor-gap",
+      "header": "1.2.0",
+      "outcome": "rejected",
+      "errorCode": "unsupported_contract_version",
+      "status": 426
+    },
+    {
+      "name": "malformed",
+      "header": "v1.1.0",
+      "outcome": "rejected",
+      "errorCode": "malformed_contract_version",
+      "status": 400
+    },
+    {
+      "name": "missing",
+      "header": null,
+      "outcome": "rejected",
+      "errorCode": "missing_contract_version",
+      "status": 400
+    }
+  ]
+}

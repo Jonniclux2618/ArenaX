@@ -271,6 +271,11 @@ impl ApiError {
         ApiError::BadRequest(message.into())
     }
 
+    /// 503 Service Unavailable
+    pub fn service_unavailable(msg: impl Into<String>) -> Self {
+        ApiError::ServiceUnavailable(msg.into())
+    }
+
     /// Creates an `InternalServerError` response.
     ///
     /// The `message` is written to the structured log at ERROR level so

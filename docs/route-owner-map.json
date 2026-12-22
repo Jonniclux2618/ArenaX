@@ -1502,6 +1502,30 @@
     "PUT /idempotency/config": {
       "owner": "rust-backend",
       "type": "canonical"
+    },
+    "GET /api/admin/controls": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "GET /api/admin/controls/{key}": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "PUT /api/admin/controls/{key}": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "GET /api/admin/controls/{key}/audit": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "PUT /api/tournaments/{id}/seeding": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/tournaments/{id}/preview-changes": {
+      "owner": "rust-backend",
+      "type": "canonical"
     }
   },
   "cross_service_read_allowlist": [

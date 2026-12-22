@@ -1,0 +1,106 @@
+name: Ops Recovery Exercise & Infra Drift Check
+
+# Issues #428, #429, #430 — Scheduled certificate monitoring, regional recovery
+# evidence, and read-only drift reporting. Simulation mode never mutates
+# infrastructure. Drift reconciliation is always plan-only and requires a
+# reviewed IaC/config PR.
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      recovery_mode:
+        description: "Recovery exercise mode"
+        required: true
+        default: "simulate"
+        type: choice
+        options: [planned, simulate]
+      recovery_regions:
+        description: "Optional comma-separated regions (default: all configured regions)"
+        required: false
+        default: ""
+        type: string
+      drift_actual_file:
+        description: "Optional repo-relative JSON file with observed deployed settings"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  recovery-exercise:
+    name: Recovery exercise (${{ inputs.recovery_mode || 'simulate' }})
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run regional recovery exercise
+        run: |
+          regions="${{ inputs.recovery_regions }}"
+          args=()
+          if [ -n "$regions" ]; then
+            args+=(--regions "$regions")
+          fi
+          python3 scripts/ops/recovery_exercise.py "${args[@]}" \
+            --mode "${{ inputs.recovery_mode || 'simulate' }}" \
+            --owner "${{ github.actor }}" \
+            --evidence-dir deploy/metrics/recovery-exercises \
+            --fail-on-miss
+
+      - name: Upload recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-exercise-evidence-${{ github.run_id }}
+          path: deploy/metrics/recovery-exercises/
+          retention-days: 90
+
+  infrastructure-drift-check:
+    name: Read-only infrastructure drift check
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run drift detector
+        run: |
+          actual="${{ inputs.drift_actual_file }}"
+          args=()
+          if [ -n "$actual" ]; then
+            args+=(--actual-file "$actual" --fail-on-sensitive-only)
+          fi
+          python3 scripts/ops/drift_check.py "${args[@]}" \
+            --evidence-dir deploy/metrics/drift-reports
+
+      - name: Upload drift report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: infra-drift-report-${{ github.run_id }}
+          path: deploy/metrics/drift-reports/
+          retention-days: 90
+
+  certificate-expiry-monitor:
+    name: Certificate and endpoint expiry monitor
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check TLS and signing certificate expiry
+        run: |
+          python3 scripts/ops/certificate_expiry_monitor.py \
+            --fail-on-warning \
+            --evidence-dir deploy/metrics/certificate-monitor
+
+      - name: Upload certificate monitor evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: certificate-monitor-evidence-${{ github.run_id }}
+          path: deploy/metrics/certificate-monitor/
+          retention-days: 90

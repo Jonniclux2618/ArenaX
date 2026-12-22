@@ -2,7 +2,9 @@ use crate::api_error::ApiError;
 use crate::auth::Claims;
 use crate::db::DbPool;
 use crate::models::matchmaker::*;
+use crate::models::operational_control::OperationalControlKey;
 use crate::service::matchmaker::MatchmakerService;
+use crate::service::operational_controls::OperationalControlService;
 use crate::transaction::{execute_transaction, IsolationLevel, TransactionConfig};
 use actix_web::{web, HttpResponse, Result};
 use chrono::Utc;
@@ -53,9 +55,13 @@ pub struct GameModeStats {
 pub async fn join_queue(
     db_pool: web::Data<DbPool>,
     matchmaker: web::Data<MatchmakerService>,
+    controls: web::Data<OperationalControlService>,
     claims: web::ReqData<Claims>,
     request: web::Json<JoinQueueRequest>,
 ) -> Result<HttpResponse> {
+    controls
+        .assert_not_blocked(OperationalControlKey::MatchCreation)
+        .await?;
     let user_id = Uuid::parse_str(&claims.sub)
         .map_err(|_| ApiError::unauthorized("Invalid user ID in token"))?;
     let game = request.game.clone();

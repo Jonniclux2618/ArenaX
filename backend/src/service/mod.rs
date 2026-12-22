@@ -47,6 +47,7 @@ pub mod stellar_service;
 pub mod suspension_service;
 pub mod tournament_service;
 pub mod tournament_operations_service;
+pub mod operational_controls;
 pub mod user_service;
 pub mod wallet_service;
 
@@ -83,5 +84,6 @@ pub use soroban_service::{
 pub use stellar_service::StellarService;
 pub use tournament_service::TournamentService;
 pub use tournament_operations_service::TournamentOperationsService;
+pub use operational_controls::OperationalControlService;
 pub use user_service::UserService;
 pub use wallet_service::WalletService;

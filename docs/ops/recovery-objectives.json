@@ -1,0 +1,45 @@
+{
+  "defaults": {
+    "database": {
+      "rto_seconds": 900,
+      "rpo_seconds": 300,
+      "verification": "Apply latest backup/WAL restore in staging, run migrations, and confirm critical read/write queries succeed with no integrity errors."
+    },
+    "queue": {
+      "rto_seconds": 300,
+      "rpo_seconds": 60,
+      "verification": "Recreate queue broker/topic state, replay undelivered messages from durable source, and confirm enqueue/dequeue and consumer ack flow."
+    },
+    "cache": {
+      "rto_seconds": 180,
+      "rpo_seconds": 900,
+      "verification": "Rebuild cache from source-of-truth, confirm auth/session-safe cache misses repopulate, and verify no stale privileged state is served."
+    },
+    "object_storage": {
+      "rto_seconds": 600,
+      "rpo_seconds": 300,
+      "verification": "Restore bucket/object version snapshot, verify object listing and signed GET/PUT for a known test object, and confirm checksum/size match."
+    }
+  },
+  "regions": {
+    "us-east-1": {
+      "role": "primary",
+      "failover_region": "eu-west-1",
+      "overrides": {}
+    },
+    "eu-west-1": {
+      "role": "secondary",
+      "failover_region": "us-east-1",
+      "overrides": {
+        "database": {
+          "rto_seconds": 1200,
+          "rpo_seconds": 300
+        },
+        "queue": {
+          "rto_seconds": 360,
+          "rpo_seconds": 60
+        }
+      }
+    }
+  }
+}

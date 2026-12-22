@@ -63,6 +63,13 @@
       "action": "review",
       "backend": { "path_prefix": "/api/disputes", "roles": ["admin", "super_admin", "moderator"] },
       "typescript": { "role": "MODERATOR", "permission": "moderation:write" }
+    },
+    {
+      "principal": "admin",
+      "resource": "operational_emergency_controls",
+      "action": "manage",
+      "backend": { "path_prefix": "/api/admin/controls", "roles": ["admin", "super_admin"] },
+      "typescript": { "role": "ADMIN", "permission": "system:write" }
     }
   ]
 }

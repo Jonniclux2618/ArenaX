@@ -51,6 +51,25 @@ jobs:
       - name: Block production personal data in analytics fixtures
         run: python3 scripts/check_analytics_fixtures.py
 
+  ops-recovery-drift-guard:
+    name: Ops recovery and drift tooling guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Test recovery, drift, and certificate monitor edge cases
+        run: |
+          python3 -m unittest scripts/tests/test_recovery_exercise.py \
+            scripts/tests/test_drift_check.py \
+            scripts/tests/test_certificate_expiry_monitor.py
+      - name: Validate recovery objectives and infra baseline
+        run: |
+          python3 scripts/ops/recovery_exercise.py --mode simulate --fail-on-miss \
+            --evidence-dir "$RUNNER_TEMP/recovery-exercises"
+          python3 scripts/ops/drift_check.py --evidence-dir "$RUNNER_TEMP/drift-reports"
+          python3 scripts/ops/certificate_expiry_monitor.py \
+            --evidence-dir "$RUNNER_TEMP/certificate-monitor"
+
   secret-scan:
     name: Secret scan (current content + history)
     runs-on: ubuntu-latest

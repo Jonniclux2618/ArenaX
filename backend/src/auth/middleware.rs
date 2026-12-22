@@ -63,6 +63,7 @@ fn required_operator_scope(method: &Method, path: &str) -> Option<&'static str> 
         || path.starts_with("/api/cache")
         || path.starts_with("/api/idempotency")
         || path.starts_with("/api/reputation/bad-actors")
+        || path.starts_with("/api/admin/controls")
     {
         return Some("admin");
     }

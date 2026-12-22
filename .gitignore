@@ -159,3 +159,6 @@ pr-*.md
 PR-*.md
 PR-issue-*.md
 logs/
+scripts/__pycache__/
+scripts/tests/__pycache__/
+scripts/ops/__pycache__/

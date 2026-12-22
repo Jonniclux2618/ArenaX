@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "owner": "infrastructure",
+  "description": "Reviewed source-of-truth baseline for security-sensitive infrastructure settings. Drift checks compare deployed/observed state against this file and emit a reconciliation plan without mutating live systems.",
+  "desired_state": {
+    "security.tls_min_version": "TLSv1.2",
+    "security.hsts_enabled": true,
+    "security.cors_allow_credentials": true,
+    "security.cors_allowed_origins": [
+      "https://app.arenax.gg",
+      "https://admin.arenax.gg"
+    ],
+    "security.admin_routes_require_auth": true,
+    "security.operator_session_required_for_privileged_actions": true,
+    "auth.jwt_algorithm": "RS256",
+    "auth.access_token_ttl_minutes": 15,
+    "auth.refresh_token_rotation": true,
+    "network.ingress_public_ports": [
+      80,
+      443
+    ],
+    "network.database_publicly_accessible": false,
+    "network.redis_publicly_accessible": false,
+    "storage.object_storage_public_read": false,
+    "storage.backup_encryption_enabled": true,
+    "secrets.manager": "github-actions-environment-secrets",
+    "secrets.plaintext_in_repo_forbidden": true
+  },
+  "allow_extra_paths": [
+    "observability.metrics_port",
+    "runtime.image_tag"
+  ],
+  "probes": []
+}

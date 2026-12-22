@@ -46,6 +46,7 @@ use crate::service::soroban_service::{NetworkConfig, SorobanService};
 use crate::service::studio_key_service::StudioKeyService;
 use crate::service::tournament_service::TournamentService;
 use crate::service::tournament_operations_service::TournamentOperationsService;
+use crate::service::operational_controls::OperationalControlService;
 use crate::telemetry::init_telemetry;
 
 #[tokio::main]
@@ -190,6 +191,8 @@ async fn main() -> io::Result<()> {
         )
         .with_reputation_service(reputation_service),
     );
+
+    let operational_control_service = web::Data::new(OperationalControlService::new(db_pool.clone()));
     // Store the signer secret in app_data using the SignerSecret newtype so
     // it doesn't collide with any other web::Data<String> entries.
     let protocol_signer_secret =
@@ -350,6 +353,7 @@ async fn main() -> io::Result<()> {
             .app_data(web::Data::new(elo_engine.clone()))
             .app_data(web::Data::new(tournament_service.clone()))
             .app_data(web::Data::new(tournament_operations_service.clone()))
+            .app_data(operational_control_service.clone())
             // Match authority service + protocol signer for on-chain match lifecycle
             .app_data(web::Data::new(batch_service.clone()))
             .app_data(web::Data::new(notification_service.clone()))
@@ -396,6 +400,7 @@ async fn main() -> io::Result<()> {
                     .configure(crate::http::anti_bot_handler::configure_routes)
                     // IP whitelist/blacklist admin endpoints — Issue #975
                     .configure(crate::http::ip_list_handler::configure_routes)
+                    .configure(crate::http::emergency_control_handler::configure_routes)
                     // Player statistics aggregation endpoints — Issue #904
                     .configure(crate::http::player_stats_handler::configure_routes)
                     // Feature toggle management — Issue #948

@@ -25,6 +25,7 @@ pub mod player_stats_handler;
 pub mod push_notification_handler;
 pub mod reputation_handler;
 pub mod social_handler;
+pub mod studio_handler;
 pub mod staking_handler;
 pub mod analytics_handler;
 pub mod analytics_governance_handler;

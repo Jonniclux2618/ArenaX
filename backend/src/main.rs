@@ -43,6 +43,7 @@ use crate::realtime::session_registry::SessionRegistry;
 use crate::realtime::ws_broadcaster::{WsAddressBook, WsBroadcaster};
 use crate::service::matchmaker::{MatchmakerService, MatchmakingConfig, EloEngine};
 use crate::service::soroban_service::{NetworkConfig, SorobanService};
+use crate::service::studio_key_service::StudioKeyService;
 use crate::service::tournament_service::TournamentService;
 use crate::service::tournament_operations_service::TournamentOperationsService;
 use crate::telemetry::init_telemetry;
@@ -321,6 +322,8 @@ async fn main() -> io::Result<()> {
         });
     }
 
+    let studio_key_service = Arc::new(StudioKeyService::new());
+
     let server = HttpServer::new(move || {
         App::new()
             .app_data(web::Data::new(db_pool.clone()))
@@ -341,6 +344,7 @@ async fn main() -> io::Result<()> {
             .app_data(web::Data::new(jwt_service.clone()))
             .app_data(web::Data::new(auth_guard.clone()))
             .app_data(web::Data::new(evidence_store.clone()))
+            .app_data(web::Data::new(studio_key_service.clone()))
             .app_data(web::Data::new(std::sync::Arc::new(redis_conn.clone())))
             .app_data(web::Data::new(matchmaker_service.clone()))
             .app_data(web::Data::new(elo_engine.clone()))
@@ -484,6 +488,8 @@ async fn main() -> io::Result<()> {
                     .configure(crate::http::notification_handler::configure)
                     // Match authority endpoints — on-chain match FSM
                     .configure(crate::http::match_authority_handler::configure_routes)
+                    // Game-studio integration key lifecycle (Issue #334)
+                    .configure(crate::http::studio_handler::configure_routes)
                     // Private dispute evidence upload and retrieval.
                     .configure(crate::http::dispute_evidence_handler::configure_routes)
                     // Dispute resolution endpoints — ticketed, escalatable disputes (Issue #909)

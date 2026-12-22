@@ -12,6 +12,7 @@ All routes are protected by `AuthMiddleware` unless listed as public below. Prot
 | Notification preference center (`/api/notifications/preferences`) | Own preferences only | Own preferences only | Own preferences only | No |
 | Disputes and player suspensions | Own dispute/appeal only | Moderate / review | Moderate / review | No |
 | IP lists, feature flags, cache controls, idempotency administration, bad-actor management, auth analytics | No | No | Read/write | No |
+| Studio integration key lifecycle (`/api/v1/studios/*`) | No | No | Read/write | No |
 | Payment provider callbacks | No | No | No | Write with provider signature verification |
 | Metrics scrape | No | No | No | Read |
 | WebSocket user and match channels | Own user channel; participant match channels | As participant or moderator | All authorized channels | No |
@@ -42,3 +43,17 @@ When adding a route, update the matrix and public allowlist together. Do not inf
   `GET /api/notifications` (#447) — existing authenticated routes; they gain an
   additive opaque `cursor` query parameter. No route ownership, role or public
   allowlist change accompanies that, so the matrix above is unchanged for them.
+
+## Route notes added with issue #334
+
+- `POST /api/v1/studios/register`,
+  `POST|GET /api/v1/studios/{studio_id}/keys`,
+  `POST /api/v1/studios/{studio_id}/keys/{key_id}/rotate`,
+  `POST /api/v1/studios/{studio_id}/keys/{key_id}/revoke`, and
+  `GET /api/v1/studios/{studio_id}/audit` — operator-only (`admin` /
+  `super_admin`), enforced both by the shared authorization policy and the
+  handler's claims check. Registration requires `Idempotency-Key`; key
+  material is returned only in registration, provisioning, and rotation
+  responses and is never included in list, audit, or error payloads. Adapter
+  request authentication is verified by `StudioKeyService::verify_key`, which
+  enforces scope, revocation, absolute expiry, and rotation overlap windows.

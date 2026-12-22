@@ -1,5 +1,29 @@
 {
   "owners": {
+    "GET /api/v1/studios/{studio_id}/audit": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "GET /api/v1/studios/{studio_id}/keys": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/v1/studios/register": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/v1/studios/{studio_id}/keys": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/v1/studios/{studio_id}/keys/{key_id}/rotate": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
+    "POST /api/v1/studios/{studio_id}/keys/{key_id}/revoke": {
+      "owner": "rust-backend",
+      "type": "canonical"
+    },
     "DELETE /api/v1/v1/clubs/:clubId/applications/me": {
       "owner": "typescript-server",
       "type": "canonical"

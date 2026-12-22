@@ -45,6 +45,7 @@ class DriftCheckTests(unittest.TestCase):
             self.assertFalse(report["drift"]["clean"])
             self.assertGreaterEqual(report["drift"]["summary"]["security_sensitive"], 2)
             self.assertTrue(report["alert"]["security_sensitive_drift"])
+            self.assertEqual(report["alert"]["severity"], "critical")
             self.assertFalse(report["reconciliation_plan"]["mutates"])
             paths = [i["path"] for i in report["drift"]["items"]]
             self.assertIn("security.tls_min_version", paths)
@@ -73,6 +74,7 @@ class DriftCheckTests(unittest.TestCase):
             report = json.loads(proc.stdout)
             self.assertFalse(report["observed_state"])
             self.assertTrue(report["alert"]["missing_observations"])
+            self.assertEqual(report["alert"]["severity"], "info")
             self.assertFalse(report["alert"]["security_sensitive_drift"])
             self.assertFalse(report["reconciliation_plan"]["mutates"])
 

@@ -40,12 +40,30 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def load_objectives(path: Path) -> dict[str, Objective]:
+def load_objectives(path: Path, region: str | None = None) -> dict[str, Objective]:
     data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("objectives file must be a JSON object")
+    base = data.get("defaults", data)
+    overrides: dict[str, Any] = {}
+    if region is not None:
+        regions = data.get("regions", {})
+        if not isinstance(regions, dict) or region not in regions:
+            raise ValueError(f"unknown recovery region: {region}")
+        cfg = regions[region]
+        if not isinstance(cfg, dict):
+            raise ValueError(f"invalid configuration for region: {region}")
+        overrides = cfg.get("overrides", {})
+        if not isinstance(overrides, dict):
+            raise ValueError(f"invalid overrides for region: {region}")
     out: dict[str, Objective] = {}
     for component in COMPONENTS:
-        raw = data.get(component)
-        if not isinstance(raw, dict):
+        raw = dict(base.get(component, {})) if isinstance(base.get(component), dict) else {}
+        override = overrides.get(component, {})
+        if not isinstance(override, dict):
+            raise ValueError(f"invalid override for {component} in region {region}")
+        raw.update(override)
+        if not raw:
             raise ValueError(f"missing objective for component: {component}")
         rto = raw.get("rto_seconds")
         rpo = raw.get("rpo_seconds")
@@ -56,6 +74,16 @@ def load_objectives(path: Path) -> dict[str, Objective]:
             raise ValueError(f"missing verification description for {component}")
         out[component] = Objective(rto_seconds=rto, rpo_seconds=rpo, verify=verify.strip())
     return out
+
+
+def resolve_regions(path: Path) -> list[str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    regions = data.get("regions", {}) if isinstance(data, dict) else {}
+    if not regions:
+        return ["global"]
+    if not isinstance(regions, dict):
+        raise ValueError("regions must be a JSON object")
+    return sorted(regions.keys())
 
 
 def run_command(command: str, timeout: int = 120) -> dict[str, Any]:
@@ -79,7 +107,13 @@ def run_command(command: str, timeout: int = 120) -> dict[str, Any]:
     }
 
 
-def measure_component(component: str, objective: Objective, mode: str, simulate_failure: str | None) -> dict[str, Any]:
+def measure_component(
+    component: str,
+    objective: Objective,
+    mode: str,
+    simulate_failure: str | None,
+    region: str = "global",
+) -> dict[str, Any]:
     started = utc_now()
     t0 = time.monotonic()
 
@@ -199,6 +233,7 @@ def measure_component(component: str, objective: Objective, mode: str, simulate_
     finished = utc_now()
     return {
         "component": component,
+        "region": region,
         "status": status,
         "mode": mode,
         "started_at": started.isoformat(),
@@ -223,9 +258,10 @@ def measure_component(component: str, objective: Objective, mode: str, simulate_
 def publish_evidence(report: dict[str, Any], evidence_dir: Path) -> Path:
     evidence_dir.mkdir(parents=True, exist_ok=True)
     stamp = utc_now().strftime("%Y%m%dT%H%M%SZ")
-    path = evidence_dir / f"recovery-exercise-{stamp}.json"
+    suffix = f"-{report['region']}" if report.get("region") and report["region"] != "global" else ""
+    path = evidence_dir / f"recovery-exercise{suffix}-{stamp}.json"
     path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    latest = evidence_dir / "latest.json"
+    latest = evidence_dir / f"latest{suffix}.json"
     latest.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path
 
@@ -235,6 +271,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--objectives", default=str(DEFAULT_OBJECTIVES))
     parser.add_argument("--evidence-dir", default=str(DEFAULT_EVIDENCE_DIR))
     parser.add_argument("--components", default=",".join(COMPONENTS))
+    parser.add_argument("--region", help="Run the drill for a single configured region")
+    parser.add_argument("--regions", help="Comma-separated list of configured regions (default: all)")
     parser.add_argument("--mode", choices=["planned", "simulate", "execute"], default="simulate")
     parser.add_argument("--simulate-failure", choices=list(COMPONENTS))
     parser.add_argument("--owner", default=os.environ.get("GITHUB_ACTOR", "unknown"))
@@ -248,38 +286,61 @@ def main(argv: list[str]) -> int:
         print(f"Unknown components: {', '.join(unknown)}", file=sys.stderr)
         return 2
 
-    objectives = load_objectives(Path(args.objectives))
-    started = utc_now()
-    results = [measure_component(c, objectives[c], args.mode, args.simulate_failure) for c in selected]
-    finished = utc_now()
-
-    report = {
-        "schema_version": 1,
-        "kind": "recovery_exercise",
-        "owner": args.owner,
-        "started_at": started.isoformat(),
-        "finished_at": finished.isoformat(),
-        "mode": args.mode,
-        "components": results,
-        "summary": {
-            "total": len(results),
-            "pass": sum(1 for r in results if r["status"] == "pass"),
-            "planned": sum(1 for r in results if r["status"] == "planned"),
-            "fail": sum(1 for r in results if r["status"] == "fail"),
-        },
-    }
-    evidence_path = publish_evidence(report, Path(args.evidence_dir))
-    report["evidence_path"] = str(evidence_path)
-
-    if args.print_json:
-        print(json.dumps(report, indent=2, sort_keys=True))
+    objectives_path = Path(args.objectives)
+    if args.region and args.regions:
+        print("Specify either --region or --regions, not both", file=sys.stderr)
+        return 2
+    if args.regions:
+        regions = [r.strip() for r in args.regions.split(",") if r.strip()]
+    elif args.region:
+        regions = [args.region]
     else:
-        print(f"Recovery exercise evidence: {evidence_path}")
-        for r in results:
-            obs = r["observed"]
-            print(f"- {r['component']}: {r['status']} (rto={obs['rto_seconds']}s/{r['objective']['rto_seconds']}s, rpo={obs['data_loss_seconds']}/{r['objective']['rpo_seconds']}s)")
+        regions = resolve_regions(objectives_path)
 
-    if args.fail_on_miss and report["summary"]["fail"] > 0:
+    raw_objectives = json.loads(objectives_path.read_text(encoding="utf-8"))
+    region_configs = raw_objectives.get("regions", {}) if isinstance(raw_objectives, dict) else {}
+    started = utc_now()
+    all_reports: list[dict[str, Any]] = []
+    failed = 0
+    for region in regions:
+        objectives = load_objectives(objectives_path, region if region != "global" else None)
+        results = [measure_component(c, objectives[c], args.mode, args.simulate_failure, region) for c in selected]
+        finished = utc_now()
+        region_cfg = region_configs.get(region, {}) if isinstance(region_configs, dict) else {}
+        report = {
+            "schema_version": 1,
+            "kind": "recovery_exercise",
+            "owner": args.owner,
+            "region": region,
+            "regional_failover": {
+                "role": region_cfg.get("role", "standalone"),
+                "failover_region": region_cfg.get("failover_region"),
+            },
+            "started_at": started.isoformat(),
+            "finished_at": finished.isoformat(),
+            "mode": args.mode,
+            "components": results,
+            "summary": {
+                "total": len(results),
+                "pass": sum(1 for r in results if r["status"] == "pass"),
+                "planned": sum(1 for r in results if r["status"] == "planned"),
+                "fail": sum(1 for r in results if r["status"] == "fail"),
+            },
+        }
+        evidence_path = publish_evidence(report, Path(args.evidence_dir))
+        report["evidence_path"] = str(evidence_path)
+        all_reports.append(report)
+        failed += report["summary"]["fail"]
+
+        if args.print_json:
+            print(json.dumps(report, indent=2, sort_keys=True))
+        else:
+            print(f"Recovery exercise evidence ({region}): {evidence_path}")
+            for r in results:
+                obs = r["observed"]
+                print(f"- {r['component']}: {r['status']} (rto={obs['rto_seconds']}s/{r['objective']['rto_seconds']}s, rpo={obs['data_loss_seconds']}/{r['objective']['rpo_seconds']}s)")
+
+    if args.fail_on_miss and failed > 0:
         return 1
     return 0
 

@@ -169,6 +169,14 @@ def main(argv: list[str]) -> int:
     baseline = load_json(Path(args.baseline))
     actual, sources, observed_state = collect_actual(baseline, Path(args.actual_file) if args.actual_file else None)
     drift = compare(baseline, actual)
+    sensitive_drift = observed_state and drift["summary"]["security_sensitive"] > 0
+    drift_detected = observed_state and not drift["clean"]
+    severity = (
+        "critical" if sensitive_drift
+        else "warning" if drift_detected
+        else "info" if not observed_state
+        else "none"
+    )
     report = {
         "schema_version": 1,
         "kind": "infrastructure_drift_report",
@@ -180,9 +188,10 @@ def main(argv: list[str]) -> int:
         "drift": drift,
         "reconciliation_plan": build_plan(drift),
         "alert": {
+            "severity": severity,
             "missing_observations": not observed_state,
-            "security_sensitive_drift": observed_state and drift["summary"]["security_sensitive"] > 0,
-            "drift_detected": observed_state and not drift["clean"],
+            "security_sensitive_drift": sensitive_drift,
+            "drift_detected": drift_detected,
         },
     }
     evidence = publish(report, Path(args.evidence_dir))

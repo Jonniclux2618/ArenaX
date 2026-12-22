@@ -44,6 +44,7 @@ pub struct OperationalControl {
     pub blocked: bool,
     pub reason: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
+    pub capacity_percent: Option<i16>,
     pub created_by: Option<Uuid>,
     pub updated_by: Option<Uuid>,
     pub version: i64,
@@ -55,8 +56,10 @@ pub struct OperationalControl {
 pub struct OperationalControlStatus {
     pub control_key: String,
     pub blocked: bool,
+    pub maintenance_mode: bool,
     pub reason: Option<String>,
     pub expires_at: Option<DateTime<Utc>>,
+    pub capacity_percent: Option<i16>,
     pub updated_at: DateTime<Utc>,
     pub version: i64,
 }
@@ -67,6 +70,8 @@ pub struct SetOperationalControlRequest {
     pub reason: Option<String>,
     /// RFC3339 timestamp. Required when blocked=true unless clearing is intended by caller; null means no expiry.
     pub expires_at: Option<DateTime<Utc>>,
+    /// Observed capacity utilization (0-100) for this product capability. 100 enters capacity-aware maintenance mode.
+    pub capacity_percent: Option<i16>,
     /// Optional client-supplied idempotency/request correlation token for audit.
     pub request_id: Option<String>,
 }
@@ -79,6 +84,8 @@ pub struct OperationalControlAudit {
     pub new_blocked: bool,
     pub previous_expires_at: Option<DateTime<Utc>>,
     pub new_expires_at: Option<DateTime<Utc>>,
+    pub previous_capacity_percent: Option<i16>,
+    pub new_capacity_percent: Option<i16>,
     pub reason: Option<String>,
     pub actor_id: Option<Uuid>,
     pub action: String,

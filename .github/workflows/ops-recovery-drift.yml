@@ -1,8 +1,9 @@
 name: Ops Recovery Exercise & Infra Drift Check
 
-# Issues #428, #429 — Scheduled recovery evidence and read-only drift reporting.
-# Simulation mode never mutates infrastructure. Drift reconciliation is always
-# plan-only and requires a reviewed IaC/config PR.
+# Issues #428, #429, #430 — Scheduled certificate monitoring, regional recovery
+# evidence, and read-only drift reporting. Simulation mode never mutates
+# infrastructure. Drift reconciliation is always plan-only and requires a
+# reviewed IaC/config PR.
 
 on:
   schedule:
@@ -15,6 +16,11 @@ on:
         default: "simulate"
         type: choice
         options: [planned, simulate]
+      recovery_regions:
+        description: "Optional comma-separated regions (default: all configured regions)"
+        required: false
+        default: ""
+        type: string
       drift_actual_file:
         description: "Optional repo-relative JSON file with observed deployed settings"
         required: false
@@ -30,9 +36,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Run recovery exercise
+      - name: Run regional recovery exercise
         run: |
-          python3 scripts/ops/recovery_exercise.py \
+          regions="${{ inputs.recovery_regions }}"
+          args=()
+          if [ -n "$regions" ]; then
+            args+=(--regions "$regions")
+          fi
+          python3 scripts/ops/recovery_exercise.py "${args[@]}" \
             --mode "${{ inputs.recovery_mode || 'simulate' }}" \
             --owner "${{ github.actor }}" \
             --evidence-dir deploy/metrics/recovery-exercises \
@@ -70,4 +81,26 @@ jobs:
         with:
           name: infra-drift-report-${{ github.run_id }}
           path: deploy/metrics/drift-reports/
+          retention-days: 90
+
+  certificate-expiry-monitor:
+    name: Certificate and endpoint expiry monitor
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check TLS and signing certificate expiry
+        run: |
+          python3 scripts/ops/certificate_expiry_monitor.py \
+            --fail-on-warning \
+            --evidence-dir deploy/metrics/certificate-monitor
+
+      - name: Upload certificate monitor evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: certificate-monitor-evidence-${{ github.run_id }}
+          path: deploy/metrics/certificate-monitor/
           retention-days: 90

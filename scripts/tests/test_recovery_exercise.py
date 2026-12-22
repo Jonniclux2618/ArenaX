@@ -67,6 +67,64 @@ class RecoveryExerciseTests(unittest.TestCase):
             self.assertEqual(queue["status"], "fail")
             self.assertFalse(queue["checks"]["restore_ok"])
 
+    def test_regional_drills_apply_overrides_and_publish_per_region_evidence(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            obj = root / "objectives.json"
+            obj.write_text(json.dumps({
+                "defaults": self.objectives(),
+                "regions": {
+                    "us-east-1": {"role": "primary", "failover_region": "eu-west-1", "overrides": {}},
+                    "eu-west-1": {
+                        "role": "secondary",
+                        "failover_region": "us-east-1",
+                        "overrides": {"database": {"rto_seconds": 1200}},
+                    },
+                },
+            }), encoding="utf-8")
+            evidence = root / "evidence"
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT), "--objectives", str(obj), "--evidence-dir", str(evidence),
+                 "--mode", "simulate", "--fail-on-miss", "--print-json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue((evidence / "latest-us-east-1.json").exists())
+            self.assertTrue((evidence / "latest-eu-west-1.json").exists())
+            primary = json.loads((evidence / "latest-us-east-1.json").read_text())
+            secondary = json.loads((evidence / "latest-eu-west-1.json").read_text())
+            self.assertEqual(primary["regional_failover"]["role"], "primary")
+            self.assertEqual(secondary["regional_failover"]["failover_region"], "us-east-1")
+            p_db = next(c for c in primary["components"] if c["component"] == "database")
+            s_db = next(c for c in secondary["components"] if c["component"] == "database")
+            self.assertEqual(p_db["objective"]["rto_seconds"], 300)
+            self.assertEqual(s_db["objective"]["rto_seconds"], 1200)
+            self.assertEqual(p_db["region"], "us-east-1")
+            self.assertEqual(s_db["region"], "eu-west-1")
+
+    def test_unknown_region_and_conflicting_region_flags_fail_explicitly(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            obj = root / "objectives.json"
+            obj.write_text(json.dumps({
+                "defaults": self.objectives(),
+                "regions": {"us-east-1": {"role": "primary", "overrides": {}}},
+            }), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT), "--objectives", str(obj), "--evidence-dir", str(root / "evidence"),
+                 "--region", "ap-south-1", "--mode", "simulate"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("unknown recovery region", proc.stderr)
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT), "--objectives", str(obj), "--evidence-dir", str(root / "evidence"),
+                 "--region", "us-east-1", "--regions", "us-east-1", "--mode", "simulate"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("either --region or --regions", proc.stderr)
+
     def test_invalid_objectives_fail_closed(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

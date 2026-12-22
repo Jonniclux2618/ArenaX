@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "owner": "infrastructure/security",
+  "description": "Reviewed source of truth for public, provider, and signing certificate expiry monitoring. Only certificate/public metadata is inspected; private key material is never read or logged.",
+  "alert_thresholds": {
+    "warning_days": 30,
+    "critical_days": 14
+  },
+  "endpoints": [
+    {
+      "name": "public-app",
+      "host": "app.arenax.gg",
+      "port": 443,
+      "kind": "tls",
+      "region": "global"
+    },
+    {
+      "name": "admin-console",
+      "host": "admin.arenax.gg",
+      "port": 443,
+      "kind": "tls",
+      "region": "global"
+    },
+    {
+      "name": "payments-paystack",
+      "host": "api.paystack.co",
+      "port": 443,
+      "kind": "provider_tls",
+      "region": "global"
+    },
+    {
+      "name": "payments-flutterwave",
+      "host": "api.flutterwave.com",
+      "port": 443,
+      "kind": "provider_tls",
+      "region": "global"
+    },
+    {
+      "name": "stellar-soroban-rpc",
+      "host": "soroban-rpc.mainnet.stellar.gateway.fm",
+      "port": 443,
+      "kind": "provider_tls",
+      "region": "global"
+    }
+  ],
+  "signing_certificates": [
+    {
+      "name": "jwt-tls-edge",
+      "path": "deploy/certs/jwt-tls-edge.crt",
+      "kind": "signing",
+      "rotation_runbook": "docs/ops/certificate-rotation.md"
+    }
+  ],
+  "forbidden_private_key_patterns": [
+    "*.key",
+    "*private*",
+    "*.p12",
+    "*.pfx"
+  ]
+}

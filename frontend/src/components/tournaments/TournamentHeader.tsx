@@ -107,6 +107,9 @@ export function TournamentHeader({ tournament, bannerSizes, lastSyncedAt = null,
                 variant="icon"
               />
             )}
+            {user?.id === tournament.createdBy && (
+              <TournamentInvitationButton tournamentId={tournament.id} />
+            )}
           </div>
 
           {/* Title and Game Type */}

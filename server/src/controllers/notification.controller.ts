@@ -1,7 +1,5 @@
 import { Request, Response } from 'express';
-import { NotificationService } from '../services/notification.service';
-
-const notificationService = new NotificationService();
+import { notificationService } from '../services/notification.service';
 
 /** GET /api/v1/notifications */
 export const getNotifications = async (req: Request, res: Response) => {

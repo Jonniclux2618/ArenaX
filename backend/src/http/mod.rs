@@ -36,6 +36,7 @@ pub mod users;
 pub mod wallet;
 pub mod gas_estimation_handler;
 pub mod webhook_handler;
+pub mod emergency_control_handler;
 
 // Club capabilities
 pub mod club_event_handler;

@@ -18,6 +18,9 @@ use std::sync::Arc;
 use tracing::info;
 use uuid::Uuid;
 
+use crate::models::operational_control::OperationalControlKey;
+use crate::service::operational_controls::OperationalControlService;
+
 /// Standard IRS reporting threshold ($600.00, in the smallest currency unit)
 /// used as the default when a tax report request doesn't specify one.
 const DEFAULT_TAX_REPORTING_THRESHOLD: i64 = 60_000;
@@ -246,10 +249,14 @@ pub async fn get_tournament_participants(
 /// from their wallet.
 pub async fn register_for_tournament(
     svc: web::Data<Arc<TournamentService>>,
+    controls: web::Data<OperationalControlService>,
     req: HttpRequest,
     path: web::Path<Uuid>,
     body: web::Json<JoinTournamentRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    controls
+        .assert_not_blocked(OperationalControlKey::TournamentRegistration)
+        .await?;
     let tournament_id = path.into_inner();
     let user_id = req
         .user_id()
@@ -354,7 +361,8 @@ pub async fn save_seeding(
 
 /// POST /api/tournaments/{id}/advance
 ///
-/// Advance the tournament bracket to the next round.  Admin only.pub async fn advance_bracket(
+/// Advance the tournament bracket to the next round.  Admin only.
+pub async fn advance_bracket(
     svc: web::Data<Arc<TournamentService>>,
     req: HttpRequest,
     path: web::Path<Uuid>,

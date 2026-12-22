@@ -1,7 +1,9 @@
 use crate::api_error::ApiError;
 use crate::auth::middleware::ClaimsExt;
 use crate::models::match_authority::*;
+use crate::models::operational_control::OperationalControlKey;
 use crate::service::match_authority_service::MatchAuthorityService;
+use crate::service::operational_controls::OperationalControlService;
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -64,8 +66,12 @@ pub struct ReconcileResponse {
 pub async fn create_match(
     svc: web::Data<Arc<MatchAuthorityService>>,
     signer_secret: web::Data<SignerSecret>,
+    controls: web::Data<OperationalControlService>,
     req: web::Json<CreateMatchRequest>,
 ) -> Result<impl Responder, ApiError> {
+    controls
+        .assert_not_blocked(OperationalControlKey::MatchCreation)
+        .await?;
     info!(
         player_a = %req.player_a,
         player_b = %req.player_b,

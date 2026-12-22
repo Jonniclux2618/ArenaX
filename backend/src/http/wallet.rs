@@ -13,6 +13,9 @@ use crate::models::{
 };
 use crate::service::WalletService;
 
+use crate::models::operational_control::OperationalControlKey;
+use crate::service::operational_controls::OperationalControlService;
+
 /// Map a service-layer error to a stable public contract error response.
 ///
 /// Known errors resolve through the canonical catalog; unknown errors are
@@ -124,9 +127,13 @@ pub async fn get_transaction_history(
 
 pub async fn initiate_deposit(
     pool: web::Data<PgPool>,
+    controls: web::Data<OperationalControlService>,
     req: actix_web::HttpRequest,
     body: web::Json<DepositRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    controls
+        .assert_not_blocked(OperationalControlKey::Payments)
+        .await?;
     let user_id = req
         .user_id()
         .ok_or_else(|| ApiError::unauthorized("User not authenticated"))?;
@@ -162,9 +169,13 @@ pub async fn initiate_deposit(
 
 pub async fn verify_deposit(
     pool: web::Data<PgPool>,
+    controls: web::Data<OperationalControlService>,
     req: actix_web::HttpRequest,
     body: web::Json<PaymentVerificationRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    controls
+        .assert_not_blocked(OperationalControlKey::Payments)
+        .await?;
     let user_id = req
         .user_id()
         .ok_or_else(|| ApiError::unauthorized("User not authenticated"))?;
@@ -211,9 +222,13 @@ pub async fn initiate_withdrawal(
     pool: web::Data<PgPool>,
     redis: web::Data<redis::aio::ConnectionManager>,
     step_up_secret: web::Data<crate::security::step_up::StepUpSecret>,
+    controls: web::Data<OperationalControlService>,
     req: actix_web::HttpRequest,
     body: web::Json<WithdrawalRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    controls
+        .assert_not_blocked(OperationalControlKey::Payments)
+        .await?;
     let user_id = req
         .user_id()
         .ok_or_else(|| ApiError::unauthorized("User not authenticated"))?;

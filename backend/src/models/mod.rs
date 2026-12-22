@@ -17,6 +17,7 @@ pub mod stellar_transaction;
 pub mod tournament;
 pub mod tournament_finance;
 pub mod tournament_operations;
+pub mod operational_control;
 pub mod user;
 pub mod wallet;
 
@@ -67,6 +68,7 @@ pub use tournament::{
     UpdateTournamentRequest,
 };
 pub use tournament_finance::*;
+pub use operational_control::*;
 pub use tournament_operations::*;
 pub use user::*;
 pub use wallet::{

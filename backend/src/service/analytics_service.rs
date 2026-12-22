@@ -7,7 +7,8 @@ use crate::service::feature_flags::{
     ExperimentDefinition, GuardrailMetricSample,
 };
 use crate::service::analytics_governance::{AnalyticsGovernanceService, QualityEventInput};
-use chrono::Utc;
+use crate::service::identity_resolution::IdentityResolutionService;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -232,6 +233,125 @@ impl AnalyticsService {
         .map_err(|e| ApiError::InternalServerError(e.to_string()))?;
 
         Ok(granted)
+    }
+
+    // ── Ingestion with durable deduplication (#251) ──────────────────────
+
+    /// Ingest one analytics event. A retry of an already-accepted
+    /// `(producer_id, event_id)` converges to the single accepted row and
+    /// reports `Duplicate`; failures surface as explicit errors.
+    pub async fn ingest_event(
+        &self,
+        producer_id: &str,
+        event_id: &str,
+        schema_version: i32,
+        event_name: &str,
+        occurred_at: DateTime<Utc>,
+        payload: serde_json::Value,
+    ) -> Result<IngestionOutcome, ApiError> {
+        let payload_hash = hex::encode(Sha256::digest(
+            canonical_payload_string(&payload).as_bytes(),
+        ));
+
+        let inserted: Option<Uuid> = sqlx::query_scalar(
+            r#"
+            INSERT INTO analytics_events
+                (producer_id, event_id, event_name, schema_version, occurred_at,
+                 received_at, properties, payload_hash)
+            VALUES ($1, $2, $3, $4, $5, NOW(), $6, $7)
+            ON CONFLICT (producer_id, event_id) DO NOTHING
+            RETURNING id
+            "#,
+        )
+        .bind(producer_id)
+        .bind(event_id)
+        .bind(event_name)
+        .bind(schema_version)
+        .bind(occurred_at)
+        .bind(&payload)
+        .bind(&payload_hash)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|e| ApiError::InternalServerError(e.to_string()))?;
+
+        match inserted {
+            Some(_) => Ok(IngestionOutcome::Accepted),
+            None => {
+                crate::metrics::record_analytics_event_deduplicated(&schema_version.to_string());
+                Ok(IngestionOutcome::Duplicate)
+            }
+        }
+    }
+
+    /// Record a rejected delivery in the diagnosable rejection path. Repeated
+    /// bad retries increment `attempt_count` instead of flooding the table.
+    pub async fn record_rejected_event(
+        &self,
+        producer_id: &str,
+        event_id: &str,
+        reason: &str,
+    ) -> Result<(), ApiError> {
+        let code = reason.split(':').next().unwrap_or("invalid").to_string();
+        sqlx::query(
+            r#"
+            INSERT INTO analytics_event_rejections
+                (producer_id, event_id, rejection_code, rejection_reason)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (producer_id, event_id) DO UPDATE SET
+                attempt_count = analytics_event_rejections.attempt_count + 1,
+                rejection_code = EXCLUDED.rejection_code,
+                rejection_reason = EXCLUDED.rejection_reason,
+                last_seen_at = NOW()
+            "#,
+        )
+        .bind(producer_id)
+        .bind(event_id)
+        .bind(&code)
+        .bind(reason)
+        .execute(&self.db)
+        .await
+        .map_err(|e| ApiError::InternalServerError(e.to_string()))?;
+        crate::metrics::record_analytics_event_rejected(&code);
+        Ok(())
+    }
+
+    // ── Identity stitching with collision detection (#252, #439) ────────
+
+    /// Link a pseudonymous subject to a pseudonymous account reference.
+    /// Collisions are detected and quarantined before any analytics join can
+    /// consume them; the outcome is explicit for the caller.
+    pub async fn link_identity(
+        &self,
+        subject_id: Uuid,
+        account_id: &str,
+    ) -> Result<IdentityLinkResult, ApiError> {
+        let account_ref: Uuid = account_id
+            .parse()
+            .map_err(|_| ApiError::bad_request("account_id must be a UUID reference"))?;
+        let resolution = IdentityResolutionService::new(self.db.clone());
+        let outcome = match resolution
+            .link_identity(subject_id, account_ref)
+            .await?
+        {
+            crate::service::identity_resolution::LinkOutcome::Linked => IdentityLinkOutcome::Linked,
+            crate::service::identity_resolution::LinkOutcome::AlreadyLinked => {
+                IdentityLinkOutcome::AlreadyLinked
+            }
+            crate::service::identity_resolution::LinkOutcome::Collision => {
+                IdentityLinkOutcome::Collision
+            }
+        };
+        Ok(IdentityLinkResult {
+            outcome,
+            canonical_subject: Some(subject_id.to_string()),
+        })
+    }
+
+    /// Unlink a subject from any account; idempotent.
+    pub async fn unlink_identity(&self, subject_id: Uuid) -> Result<(), ApiError> {
+        IdentityResolutionService::new(self.db.clone())
+            .unlink_identity(subject_id)
+            .await
     }
 
     /// Record a completed match (called by match service after resolution).
@@ -788,6 +908,31 @@ impl AnalyticsService {
             treatment_samples: decision.treatment_samples,
             missing_telemetry: decision.missing_telemetry,
         })
+    }
+}
+
+/// Stable JSON representation of a payload value used to build payload hashes.
+fn canonical_payload_string(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut pairs: Vec<String> = map
+                .iter()
+                .map(|(k, v)| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(k).unwrap_or_default(),
+                        canonical_payload_string(v)
+                    )
+                })
+                .collect();
+            pairs.sort();
+            format!("{{{}}}", pairs.join(","))
+        }
+        serde_json::Value::Array(items) => {
+            let inner: Vec<String> = items.iter().map(canonical_payload_string).collect();
+            format!("[{}]", inner.join(","))
+        }
+        _ => serde_json::to_string(value).unwrap_or_else(|_| "null".into()),
     }
 }
 

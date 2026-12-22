@@ -1,7 +1,10 @@
 use crate::{
     api_error::ApiError,
     middleware::security::validate_uuid,
-    service::analytics_service::{AnalyticsService, RecordMatchRequest},
+    service::analytics_service::{
+        AnalyticsEvent, AnalyticsService, IngestionOutcome, RecordMatchRequest,
+        SUPPORTED_SCHEMA_VERSIONS,
+    },
 };
 use actix_web::{web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
@@ -11,6 +14,52 @@ use uuid::Uuid;
 /// Current consent policy version. Bump when the consent text/scope changes so
 /// that stale consent records are treated as not-granted.
 pub const ANALYTICS_CONSENT_VERSION: i32 = 1;
+
+/// Maximum events accepted in one ingestion batch.
+pub const MAX_EVENT_BATCH: usize = 500;
+
+/// Maximum serialized payload size for a single analytics event.
+pub const MAX_EVENT_PAYLOAD_BYTES: usize = 64 * 1024;
+
+// ─── Ingestion and identity boundary DTOs (#251, #252, #439) ────────────────
+
+#[derive(Deserialize)]
+pub struct IngestEventsBody {
+    pub producer_id: String,
+    pub events: Vec<AnalyticsEvent>,
+}
+
+#[derive(Serialize)]
+pub struct EventOutcome {
+    pub event_id: String,
+    pub status: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct IngestEventsResponse {
+    pub accepted: usize,
+    pub rejected: usize,
+    pub outcomes: Vec<EventOutcome>,
+}
+
+#[derive(Deserialize)]
+pub struct IdentityLinkBody {
+    pub subject_id: String,
+    pub account_id: String,
+    pub consent: bool,
+}
+
+#[derive(Deserialize)]
+pub struct IdentityUnlinkBody {
+    pub subject_id: String,
+}
+
+#[derive(Serialize)]
+pub struct IdentityResponse {
+    pub status: String,
+    pub reason: Option<String>,
+}
 
 /// Versioned consent record supplied by the client (or resolved from the
 /// authenticated subject). `granted == false` means the user has withdrawn
@@ -59,7 +108,10 @@ pub struct PlayerBehaviourBody {
 /// record, or a stale version all result in suppression. This is the single
 /// gate used by every producer path so withdrawal halts future events.
 fn consent_allows_analytics(consent: &Option<ConsentRecord>) -> bool {
-    consent.as_ref().map(ConsentRecord::is_effective).unwrap_or(false)
+    consent
+        .as_ref()
+        .map(ConsentRecord::is_effective)
+        .unwrap_or(false)
 }
 
 /// Response returned when a non-essential analytics write is suppressed
@@ -112,8 +164,8 @@ pub async fn record_match(
         return Ok(consent_suppressed_response());
     }
 
-    let match_id = validate_uuid(&body.match_id)
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let match_id =
+        validate_uuid(&body.match_id).map_err(|e| ApiError::BadRequest(e.to_string()))?;
 
     let svc = AnalyticsService::new(db.get_ref().clone());
     svc.record_match(&RecordMatchRequest {
@@ -123,7 +175,8 @@ pub async fn record_match(
         wager_amount: body.wager_amount,
         reward_amount: body.reward_amount,
         player_count: body.player_count,
-    }).await?;
+    })
+    .await?;
 
     Ok(HttpResponse::NoContent().finish())
 }
@@ -138,11 +191,11 @@ pub async fn record_player_behaviour(
         return Ok(consent_suppressed_response());
     }
 
-    let user_id = validate_uuid(&body.user_id)
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let user_id = validate_uuid(&body.user_id).map_err(|e| ApiError::BadRequest(e.to_string()))?;
 
     let svc = AnalyticsService::new(db.get_ref().clone());
-    svc.record_player_behaviour(user_id, body.game_id, body.won, body.session_secs).await?;
+    svc.record_player_behaviour(user_id, body.game_id, body.won, body.session_secs)
+        .await?;
     Ok(HttpResponse::NoContent().finish())
 }
 
@@ -154,11 +207,13 @@ fn validate_event(ev: &AnalyticsEvent) -> Result<(), String> {
     if !SUPPORTED_SCHEMA_VERSIONS.contains(&ev.schema_version) {
         return Err(format!("unsupported_schema_version:{}", ev.schema_version));
     }
-    if ev.name.trim().is_empty() || ev.name.len() > 128 {
+    if ev.event_name.trim().is_empty() || ev.event_name.len() > 128 {
         return Err("invalid_event_name".to_string());
     }
-    if let Some(payload) = &ev.payload {
-        let size = serde_json::to_vec(payload).map(|v| v.len()).unwrap_or(usize::MAX);
+    if let Some(_payload) = Some(&ev.payload) {
+        let size = serde_json::to_vec(&ev.payload)
+            .map(|v| v.len())
+            .unwrap_or(usize::MAX);
         if size > MAX_EVENT_PAYLOAD_BYTES {
             return Err("payload_too_large".to_string());
         }
@@ -193,15 +248,25 @@ pub async fn ingest_events(
     for ev in &body.events {
         match validate_event(ev) {
             Ok(()) => match svc
-                .ingest_event(&body.producer_id, ev.event_id, ev.schema_version, &ev.name, ev.occurred_at, ev.payload.clone())
+                .ingest_event(
+                    &body.producer_id,
+                    &ev.event_id,
+                    ev.schema_version,
+                    &ev.event_name,
+                    ev.occurred_at,
+                    ev.payload.clone(),
+                )
                 .await
             {
-                Ok(()) => {
+                Ok(outcome) => {
                     accepted += 1;
                     outcomes.push(EventOutcome {
                         event_id: ev.event_id.clone(),
                         status: "accepted",
-                        reason: None,
+                        reason: match outcome {
+                            IngestionOutcome::Duplicate => Some("duplicate_event".to_string()),
+                            _ => None,
+                        },
                     });
                 }
                 Err(e) => {
@@ -244,8 +309,8 @@ pub async fn link_identity(
     db: web::Data<PgPool>,
     body: web::Json<IdentityLinkBody>,
 ) -> Result<HttpResponse, ApiError> {
-    let subject_id = validate_uuid(&body.subject_id)
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let subject_id =
+        validate_uuid(&body.subject_id).map_err(|e| ApiError::BadRequest(e.to_string()))?;
     authorize_subject(&req, subject_id)?;
 
     if !body.consent {
@@ -259,9 +324,23 @@ pub async fn link_identity(
     }
 
     let svc = AnalyticsService::new(db.get_ref().clone());
-    svc.link_identity(subject_id, &body.account_id).await?;
+    let result = svc.link_identity(subject_id, &body.account_id).await?;
+    // Collision is an explicit, actionable conflict (#439): the join graph
+    // was left untouched and the colliding references were quarantined.
+    if matches!(
+        result.outcome,
+        crate::service::analytics_service::IdentityLinkOutcome::Collision
+    ) {
+        return Err(ApiError::Conflict(
+            "identity_resolution_collision".to_string(),
+        ));
+    }
+    let status = match result.outcome {
+        crate::service::analytics_service::IdentityLinkOutcome::AlreadyLinked => "already_linked",
+        _ => "linked",
+    };
     Ok(HttpResponse::Ok().json(IdentityResponse {
-        status: "linked",
+        status: status.to_string(),
         reason: None,
     }))
 }
@@ -272,8 +351,8 @@ pub async fn unlink_identity(
     db: web::Data<PgPool>,
     body: web::Json<IdentityUnlinkBody>,
 ) -> Result<HttpResponse, ApiError> {
-    let subject_id = validate_uuid(&body.subject_id)
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let subject_id =
+        validate_uuid(&body.subject_id).map_err(|e| ApiError::BadRequest(e.to_string()))?;
     authorize_subject(&req, subject_id)?;
 
     let svc = AnalyticsService::new(db.get_ref().clone());
@@ -318,7 +397,9 @@ fn dashboard_budget(
     let (range_secs, incomplete) = match (period_start, period_end) {
         (Some(start), Some(end)) => {
             if end < start {
-                return Err(ApiError::BadRequest("period_end before period_start".to_string()));
+                return Err(ApiError::BadRequest(
+                    "period_end before period_start".to_string(),
+                ));
             }
             let range = end - start;
             if range > MAX_QUERY_RANGE_SECS {
@@ -332,7 +413,9 @@ fn dashboard_budget(
     };
 
     let now = chrono::Utc::now().timestamp();
-    let stale = period_end.map(|end| now - end > freshness_budget_secs).unwrap_or(true);
+    let stale = period_end
+        .map(|end| now - end > freshness_budget_secs)
+        .unwrap_or(true);
 
     Ok((
         BudgetMetadata {
@@ -368,12 +451,15 @@ pub async fn get_player_insights(
     query: web::Query<PlayerInsightsQuery>,
     // In production this comes from JWT claims; simplified here
 ) -> Result<HttpResponse, ApiError> {
-    let user_id = validate_uuid(&path.into_inner())
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    let user_id =
+        validate_uuid(&path.into_inner()).map_err(|e| ApiError::BadRequest(e.to_string()))?;
 
     let svc = AnalyticsService::new(db.get_ref().clone());
     // requesting_user_id == target for self-service; admin check omitted for brevity
-    match svc.get_player_insights(user_id, user_id, false, query.game_id).await? {
+    match svc
+        .get_player_insights(user_id, user_id, false, query.game_id)
+        .await?
+    {
         Some(i) => Ok(HttpResponse::Ok().json(i)),
         None => Ok(HttpResponse::NotFound().json(serde_json::json!({"error": "no data"}))),
     }
@@ -390,11 +476,9 @@ pub async fn get_aggregated_stats(
         query.freshness_budget_secs,
         query.latency_budget_ms,
     )?;
-    let stats = svc.get_aggregated_stats(
-        query.game_id,
-        query.period_start,
-        query.period_end,
-    ).await?;
+    let stats = svc
+        .get_aggregated_stats(query.game_id, query.period_start, query.period_end)
+        .await?;
     Ok(HttpResponse::Ok().json(DashboardResponse {
         data: stats,
         stale,
@@ -414,11 +498,9 @@ pub async fn get_revenue_metrics(
         query.freshness_budget_secs,
         query.latency_budget_ms,
     )?;
-    let metrics = svc.get_revenue_metrics(
-        query.game_id,
-        query.period_start,
-        query.period_end,
-    ).await?;
+    let metrics = svc
+        .get_revenue_metrics(query.game_id, query.period_start, query.period_end)
+        .await?;
     Ok(HttpResponse::Ok().json(DashboardResponse {
         data: metrics,
         stale,
@@ -445,7 +527,9 @@ pub async fn record_exposure(
         .ok_or_else(|| ApiError::Unauthorized("authentication required".to_string()))?;
 
     if body.experiment_key.trim().is_empty() {
-        return Err(ApiError::BadRequest("experiment_key is required".to_string()));
+        return Err(ApiError::BadRequest(
+            "experiment_key is required".to_string(),
+        ));
     }
     if body.variant.trim().is_empty() {
         return Err(ApiError::BadRequest("variant is required".to_string()));
@@ -458,8 +542,7 @@ pub async fn record_exposure(
 
     let user_id = match body.user_id.as_deref() {
         Some(raw) => {
-            let parsed = validate_uuid(raw)
-                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+            let parsed = validate_uuid(raw).map_err(|e| ApiError::BadRequest(e.to_string()))?;
             if parsed != authenticated_user {
                 return Err(ApiError::Forbidden(
                     "cannot log exposure for another user".to_string(),
@@ -471,9 +554,7 @@ pub async fn record_exposure(
     };
 
     let session_id = match body.session_id.as_deref() {
-        Some(raw) => Some(
-            validate_uuid(raw).map_err(|e| ApiError::BadRequest(e.to_string()))?,
-        ),
+        Some(raw) => Some(validate_uuid(raw).map_err(|e| ApiError::BadRequest(e.to_string()))?),
         None => None,
     };
 
@@ -506,14 +587,14 @@ pub async fn get_experiment_status(
         .ok_or_else(|| ApiError::Unauthorized("authentication required".to_string()))?;
 
     if !authenticated_user.is_admin {
-        return Err(ApiError::Forbidden(
-            "admin role required".to_string(),
-        ));
+        return Err(ApiError::Forbidden("admin role required".to_string()));
     }
 
     let experiment_key = path.into_inner();
     if experiment_key.trim().is_empty() {
-        return Err(ApiError::BadRequest("experiment_key is required".to_string()));
+        return Err(ApiError::BadRequest(
+            "experiment_key is required".to_string(),
+        ));
     }
 
     if let Some(window) = query.analysis_window_secs {
@@ -530,7 +611,8 @@ pub async fn get_experiment_status(
         .await?
     {
         Some(status) => Ok(HttpResponse::Ok().json(status)),
-        None => Ok(HttpResponse::NotFound()
-            .json(serde_json::json!({"error": "experiment not found"}))),
+        None => {
+            Ok(HttpResponse::NotFound().json(serde_json::json!({"error": "experiment not found"})))
+        }
     }
 }

@@ -652,6 +652,98 @@ pub fn configure_routes(cfg: &mut web::ServiceConfig) {
             .route(
                 "/retention/proofs",
                 web::get().to(list_purge_proofs),
+            )
+            // #436 offline ranking evaluation and staged activation
+            .route(
+                "/ranking/policy-versions",
+                web::post().to(crate::http::ranking_evaluation_handler::register_policy_version),
+            )
+            .route(
+                "/ranking/policy-versions/{policy_key}",
+                web::get().to(crate::http::ranking_evaluation_handler::list_policy_versions),
+            )
+            .route(
+                "/ranking/policy-versions/{policy_key}/{version}/approve",
+                web::post().to(crate::http::ranking_evaluation_handler::approve_policy_version),
+            )
+            .route(
+                "/ranking/evaluations",
+                web::post().to(crate::http::ranking_evaluation_handler::create_evaluation),
+            )
+            .route(
+                "/ranking/evaluations/{policy_key}",
+                web::get().to(crate::http::ranking_evaluation_handler::list_evaluations),
+            )
+            .route(
+                "/ranking/evaluations/{id}/review",
+                web::post().to(crate::http::ranking_evaluation_handler::review_evaluation),
+            )
+            .route(
+                "/ranking/activations",
+                web::post().to(crate::http::ranking_evaluation_handler::activate_policy),
+            )
+            // #437 safe backfill scheduler
+            .route(
+                "/backfill/jobs",
+                web::post().to(crate::http::analytics_backfill_handler::register_job),
+            )
+            .route(
+                "/backfill/jobs",
+                web::get().to(crate::http::analytics_backfill_handler::list_jobs),
+            )
+            .route(
+                "/backfill/jobs/{job_key}",
+                web::get().to(crate::http::analytics_backfill_handler::get_job),
+            )
+            .route(
+                "/backfill/jobs/{job_key}/estimate",
+                web::get().to(crate::http::analytics_backfill_handler::estimate_job),
+            )
+            .route(
+                "/backfill/jobs/{job_key}/transition",
+                web::post().to(crate::http::analytics_backfill_handler::transition_job),
+            )
+            .route(
+                "/backfill/scheduler/run",
+                web::post().to(crate::http::analytics_backfill_handler::run_scheduler_tick),
+            )
+            // #438 cross-service read projection contracts
+            .route(
+                "/projections",
+                web::put().to(crate::http::analytics_projection_handler::upsert_contract),
+            )
+            .route(
+                "/projections",
+                web::get().to(crate::http::analytics_projection_handler::list_contracts),
+            )
+            .route(
+                "/projections/{projection_name}",
+                web::get().to(crate::http::analytics_projection_handler::get_contract),
+            )
+            .route(
+                "/projections/{projection_name}/approve",
+                web::post().to(crate::http::analytics_projection_handler::approve_contract),
+            )
+            .route(
+                "/projections/{projection_name}/evaluate",
+                web::post().to(crate::http::analytics_projection_handler::evaluate_contract),
+            )
+            .route(
+                "/projections/{projection_name}/conformance",
+                web::get().to(crate::http::analytics_projection_handler::list_conformance_checks),
+            )
+            // #439 identity-resolution collision detection
+            .route(
+                "/identity-collisions",
+                web::post().to(crate::http::identity_resolution_handler::compute_collision_report),
+            )
+            .route(
+                "/identity-collisions",
+                web::get().to(crate::http::identity_resolution_handler::list_collision_reports),
+            )
+            .route(
+                "/identity-collisions/quarantine",
+                web::get().to(crate::http::identity_resolution_handler::quarantine_summary),
             ),
     );
 }

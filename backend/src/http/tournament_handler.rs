@@ -354,7 +354,8 @@ pub async fn save_seeding(
 
 /// POST /api/tournaments/{id}/advance
 ///
-/// Advance the tournament bracket to the next round.  Admin only.pub async fn advance_bracket(
+/// Advance the tournament bracket to the next round.  Admin only.
+pub async fn advance_bracket(
     svc: web::Data<Arc<TournamentService>>,
     req: HttpRequest,
     path: web::Path<Uuid>,

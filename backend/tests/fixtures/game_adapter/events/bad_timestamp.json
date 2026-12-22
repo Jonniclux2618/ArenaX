@@ -1,0 +1,6 @@
+{
+  "eventId": "evt_bad_timestamp_0001",
+  "type": "match.result.finalized",
+  "occurredAt": "2026-12-22 10:15:30",
+  "data": {}
+}

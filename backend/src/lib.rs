@@ -1,3 +1,4 @@
+pub mod adapters;
 pub mod api_error;
 pub mod auth;
 pub mod config;
